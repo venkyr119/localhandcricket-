@@ -1,0 +1,362 @@
+[
+  {
+    "matchNumber": 1,
+    "roomId": "da1a15e4-7235-4f3c-9b83-6afe9c5b8642",
+    "players": [
+      {
+        "id": "07dd946f-dbb9-4648-b666-5d232a8d2f6f",
+        "name": "venkat",
+        "runs": 5
+      },
+      {
+        "id": "b3f4d9da-c8dd-455f-a91d-7f5f56b86c4e",
+        "name": "vamsi",
+        "runs": 6
+      }
+    ],
+    "winnerId": "b3f4d9da-c8dd-455f-a91d-7f5f56b86c4e",
+    "winnerName": "vamsi",
+    "winReason": "vamsi chased down the target of 6 and wins!",
+    "completedAt": "2026-12-24T14:13:51.654Z"
+  },
+  {
+    "matchNumber": 2,
+    "roomId": "17daa66f-be77-41e3-808a-f636c2ee1604",
+    "players": [
+      {
+        "id": "07dd946f-dbb9-4648-b666-5d232a8d2f6f",
+        "name": "venkat",
+        "runs": 12
+      },
+      {
+        "id": "b3f4d9da-c8dd-455f-a91d-7f5f56b86c4e",
+        "name": "vamsi",
+        "runs": 12
+      }
+    ],
+    "winnerId": null,
+    "winnerName": null,
+    "winReason": "OUT! Scores level at 12 — Match tied!",
+    "completedAt": "2026-12-24T14:19:39.373Z"
+  },
+  {
+    "matchNumber": 3,
+    "roomId": "7ea2ded8-c237-41ac-a10d-b88613bc6928",
+    "players": [
+      {
+        "id": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+        "name": "chaitu",
+        "runs": 17
+      },
+      {
+        "id": "b3f4d9da-c8dd-455f-a91d-7f5f56b86c4e",
+        "name": "vamsi",
+        "runs": 19
+      }
+    ],
+    "winnerId": "b3f4d9da-c8dd-455f-a91d-7f5f56b86c4e",
+    "winnerName": "vamsi",
+    "winReason": "vamsi chased down the target of 18 and wins!",
+    "completedAt": "2026-12-24T14:21:54.992Z"
+  },
+  {
+    "matchNumber": 4,
+    "roomId": "9f79ddf8-9e96-4366-9640-2b0beb543da3",
+    "players": [
+      {
+        "id": "07dd946f-dbb9-4648-b666-5d232a8d2f6f",
+        "name": "venkat",
+        "runs": 13
+      },
+      {
+        "id": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+        "name": "chaitu",
+        "runs": 14
+      }
+    ],
+    "winnerId": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+    "winnerName": "chaitu",
+    "winReason": "chaitu chased down the target of 14 and wins!",
+    "completedAt": "2026-12-24T14:25:11.223Z"
+  },
+  {
+    "matchNumber": 5,
+    "roomId": "341d31b5-cc78-4f43-981e-23f243d23b31",
+    "players": [
+      {
+        "id": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+        "name": "chaitu",
+        "runs": 1
+      },
+      {
+        "id": "c14e7292-fffe-4c3e-aad1-58820285e163",
+        "name": "srinu",
+        "runs": 21
+      }
+    ],
+    "winnerId": "c14e7292-fffe-4c3e-aad1-58820285e163",
+    "winnerName": "srinu",
+    "winReason": "OUT! srinu wins by 20 runs!",
+    "completedAt": "2026-12-24T14:28:47.893Z"
+  },
+  {
+    "matchNumber": 6,
+    "roomId": "341d31b5-cc78-4f43-981e-23f243d23b31",
+    "players": [
+      {
+        "id": "c14e7292-fffe-4c3e-aad1-58820285e163",
+        "name": "srinu",
+        "runs": 5
+      },
+      {
+        "id": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+        "name": "chaitu",
+        "runs": 0
+      }
+    ],
+    "winnerId": "c14e7292-fffe-4c3e-aad1-58820285e163",
+    "winnerName": "srinu",
+    "winReason": "srinu chased down the target of 1 and wins!",
+    "completedAt": "2026-12-24T14:29:06.688Z"
+  },
+  {
+    "matchNumber": 7,
+    "roomId": "341d31b5-cc78-4f43-981e-23f243d23b31",
+    "players": [
+      {
+        "id": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+        "name": "chaitu",
+        "runs": 0
+      },
+      {
+        "id": "c14e7292-fffe-4c3e-aad1-58820285e163",
+        "name": "srinu",
+        "runs": 11
+      }
+    ],
+    "winnerId": "5d5bc11c-0109-409e-bf8e-f9b10575da73",
+    "winnerName": "chaitu",
+    "winReason": "srinu had 3 default picks in a row — chaitu wins!",
+    "completedAt": "2026-12-24T14:31:19.235Z"
+  },
+  {
+    "matchNumber": 8,
+    "roomId": "b18d58b2-faf7-439c-97f7-1fba368b2f16",
+    "players": [
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 34
+      },
+      {
+        "id": "07dd946f-dbb9-4648-b666-5d232a8d2f6f",
+        "name": "venkat",
+        "runs": 4
+      }
+    ],
+    "winnerId": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+    "winnerName": "Shaik islam",
+    "winReason": "OUT! Shaik islam wins by 30 runs!",
+    "completedAt": "2026-12-24T15:12:55.543Z"
+  },
+  {
+    "matchNumber": 9,
+    "roomId": "02e9ac6c-875e-4e5d-b3b6-db138a299802",
+    "players": [
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 16
+      },
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 17
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "VAMSI SAINADH REDDY chased down the target of 17 and wins!",
+    "completedAt": "2026-12-24T15:18:45.201Z"
+  },
+  {
+    "matchNumber": 10,
+    "roomId": "2a9fdb23-4a16-4693-b1ce-8287755456e6",
+    "players": [
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 5
+      },
+      {
+        "id": "07dd946f-dbb9-4648-b666-5d232a8d2f6f",
+        "name": "venkat",
+        "runs": 4
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "VAMSI SAINADH REDDY chased down the target of 5 and wins!",
+    "completedAt": "2026-12-24T15:20:41.092Z"
+  },
+  {
+    "matchNumber": 11,
+    "roomId": "021ce4f8-34ec-40a2-9547-4b0849d7c0e7",
+    "players": [
+      {
+        "id": "07dd946f-dbb9-4648-b666-5d232a8d2f6f",
+        "name": "venkat",
+        "runs": 21
+      },
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 29
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "OUT! VAMSI SAINADH REDDY wins by 8 runs!",
+    "completedAt": "2026-12-24T15:23:34.381Z"
+  },
+  {
+    "matchNumber": 12,
+    "roomId": "eedc80fc-d710-4773-ba0d-ce76d0088828",
+    "players": [
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 6
+      },
+      {
+        "id": "e67eed4a-7485-4245-8867-2d5ced3fb534",
+        "name": "Yelmo",
+        "runs": 5
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "VAMSI SAINADH REDDY chased down the target of 6 and wins!",
+    "completedAt": "2026-12-24T15:24:43.428Z"
+  },
+  {
+    "matchNumber": 13,
+    "roomId": "eedc80fc-d710-4773-ba0d-ce76d0088828",
+    "players": [
+      {
+        "id": "e67eed4a-7485-4245-8867-2d5ced3fb534",
+        "name": "Yelmo",
+        "runs": 1
+      },
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 24
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "OUT! VAMSI SAINADH REDDY wins by 23 runs!",
+    "completedAt": "2026-12-24T15:26:10.223Z"
+  },
+  {
+    "matchNumber": 14,
+    "roomId": "76245b3d-5e65-49a2-afab-655acea81004",
+    "players": [
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 23
+      },
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 0
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "OUT! VAMSI SAINADH REDDY wins by 23 runs!",
+    "completedAt": "2026-12-24T15:29:22.467Z"
+  },
+  {
+    "matchNumber": 15,
+    "roomId": "8a5993bf-6d18-46f0-855d-e21693fc7b44",
+    "players": [
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 7
+      },
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 21
+      }
+    ],
+    "winnerId": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+    "winnerName": "Shaik islam",
+    "winReason": "OUT! Shaik islam wins by 14 runs!",
+    "completedAt": "2026-12-24T15:33:29.269Z"
+  },
+  {
+    "matchNumber": 16,
+    "roomId": "8a5993bf-6d18-46f0-855d-e21693fc7b44",
+    "players": [
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 81
+      },
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 83
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "OUT! VAMSI SAINADH REDDY wins by 2 runs!",
+    "completedAt": "2026-12-24T15:38:41.329Z"
+  },
+  {
+    "matchNumber": 17,
+    "roomId": "8a5993bf-6d18-46f0-855d-e21693fc7b44",
+    "players": [
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 41
+      },
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 13
+      }
+    ],
+    "winnerId": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+    "winnerName": "VAMSI SAINADH REDDY",
+    "winReason": "OUT! VAMSI SAINADH REDDY wins by 28 runs!",
+    "completedAt": "2026-12-24T15:42:19.887Z"
+  },
+  {
+    "matchNumber": 18,
+    "roomId": "8a5993bf-6d18-46f0-855d-e21693fc7b44",
+    "players": [
+      {
+        "id": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+        "name": "Shaik islam",
+        "runs": 88
+      },
+      {
+        "id": "ec6c9c9c-53a1-4bef-a912-0ec7ba441cd7",
+        "name": "VAMSI SAINADH REDDY",
+        "runs": 17
+      }
+    ],
+    "winnerId": "f80a80de-bb43-42f9-85f7-55e5d19b466c",
+    "winnerName": "Shaik islam",
+    "winReason": "OUT! Shaik islam wins by 71 runs!",
+    "completedAt": "2026-12-24T15:45:50.360Z"
+  }
+]

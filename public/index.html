@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Local Hand Cricket</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main id="shell" class="shell">
+      <!-- Auth View -->
+      <section id="auth-view" class="card" aria-label="Authentication">
+        <header class="brand">
+          <div class="brand-mark" aria-hidden="true">H</div>
+          <div>
+            <h1>Local Hand Cricket</h1>
+            <p class="subtitle">Signup &amp; login backed by JSON storage</p>
+          </div>
+        </header>
+
+        <div class="tabs" role="tablist" aria-label="Auth mode">
+          <button
+            id="tab-login"
+            class="tab is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="login-form"
+          >
+            Log in
+          </button>
+          <button
+            id="tab-signup"
+            class="tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="signup-form"
+          >
+            Sign up
+          </button>
+        </div>
+
+        <div id="alert" class="alert" role="alert" hidden></div>
+
+        <form id="login-form" class="form" novalidate>
+          <div class="field">
+            <label for="login-email">Email</label>
+            <input
+              id="login-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              placeholder="you@example.com"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="login-password">Password</label>
+            <div class="password-wrap">
+              <input
+                id="login-password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="Enter your password"
+                required
+              />
+              <button
+                class="toggle-pw"
+                type="button"
+                data-target="login-password"
+                aria-label="Show password"
+              >
+                Show
+              </button>
+            </div>
+          </div>
+
+          <button id="login-submit" class="btn-primary" type="submit">Log in</button>
+          <p class="switch-hint">
+            New here?
+            <button type="button" class="link-btn" data-switch="signup">Create an account</button>
+          </p>
+        </form>
+
+        <form id="signup-form" class="form" novalidate hidden>
+          <div class="field">
+            <label for="signup-name">Full name</label>
+            <input
+              id="signup-name"
+              name="name"
+              type="text"
+              autocomplete="name"
+              placeholder="Jane Doe"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="signup-email">Email</label>
+            <input
+              id="signup-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              placeholder="you@example.com"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="signup-password">Password</label>
+            <div class="password-wrap">
+              <input
+                id="signup-password"
+                name="password"
+                type="password"
+                autocomplete="new-password"
+                placeholder="At least 6 characters"
+                minlength="6"
+                required
+              />
+              <button
+                class="toggle-pw"
+                type="button"
+                data-target="signup-password"
+                aria-label="Show password"
+              >
+                Show
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="signup-confirm">Confirm password</label>
+            <input
+              id="signup-confirm"
+              name="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="Re-enter your password"
+              required
+            />
+          </div>
+
+          <button id="signup-submit" class="btn-primary" type="submit">Create account</button>
+          <p class="switch-hint">
+            Already have an account?
+            <button type="button" class="link-btn" data-switch="login">Log in</button>
+          </p>
+        </form>
+      </section>
+
+      <!-- Authenticated Hub (Global Nav + 4 Pages) -->
+      <section id="dashboard-view" class="card card-wide" aria-label="Local Hand Cricket App" hidden>
+        <header class="topbar hub-topbar">
+          <div class="brand-compact">
+            <div id="user-avatar" class="brand-mark avatar" aria-hidden="true">U</div>
+            <div>
+              <h1 id="user-name">User</h1>
+              <p id="user-email" class="subtitle">-</p>
+            </div>
+          </div>
+          <button id="logout-btn" class="btn-secondary btn-sm" type="button">Log out</button>
+        </header>
+
+        <nav class="global-nav" aria-label="Primary navigation">
+          <button class="nav-btn is-active" type="button" data-page="home">Home</button>
+          <button class="nav-btn" type="button" data-page="challenge">
+            Challenge
+            <span id="nav-invite-badge" class="nav-badge" hidden>0</span>
+          </button>
+          <button class="nav-btn" type="button" data-page="records">Records</button>
+          <button class="nav-btn" type="button" data-page="mystats">My Stats</button>
+        </nav>
+
+        <div id="lobby-alert" class="alert" role="status" hidden></div>
+
+        <!-- Always show urgent incoming invites on Home/Challenge -->
+        <div id="invites-section" class="section-block" hidden>
+          <div class="section-head">
+            <h2>Challenge Invites</h2>
+            <span id="invites-count" class="pill pill-accent">0</span>
+          </div>
+          <ul id="invites-list" class="user-list"></ul>
+        </div>
+
+        <!-- Page: Home (Live Matches / Spectator Access) -->
+        <div id="page-home" class="app-page">
+          <div class="section-head">
+            <h2>Live Matches</h2>
+            <span class="live-badge">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="live-count">0 live</span>
+            </span>
+          </div>
+          <ul id="live-matches-list" class="user-list"></ul>
+          <div id="empty-live" class="empty-state">
+            <p>No live matches right now. Challenge an active player to start one!</p>
+            <button id="go-challenge-btn" class="btn-primary btn-sm" type="button">Go to Challenge</button>
+          </div>
+        </div>
+
+        <!-- Page: Challenge (Available Players Not in Any Battle Room) -->
+        <div id="page-challenge" class="app-page" hidden>
+          <div class="section-head">
+            <h2>Available Players</h2>
+            <span class="live-badge">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="active-count">0 available</span>
+            </span>
+          </div>
+          <ul id="active-users-list" class="user-list"></ul>
+          <p id="empty-users" class="empty-state">
+            No other available players right now. Players already in a battle room are hidden here.
+          </p>
+        </div>
+
+        <!-- Page: Records (Top 3 by Avg + Match History) -->
+        <div id="page-records" class="app-page" hidden>
+          <div class="section-block">
+            <div class="section-head">
+              <h2>Top 3 Players (by Avg Runs)</h2>
+            </div>
+            <div id="top-players-grid" class="top-players-grid"></div>
+            <p id="empty-top-players" class="empty-state">
+              No completed matches yet. Finish a match to see the top 3 rankings!
+            </p>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>Match History</h2>
+              <span id="history-count" class="pill pill-muted">0 matches</span>
+            </div>
+            <div id="history-table-wrap" class="table-wrap" hidden>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Match</th>
+                    <th>Scores</th>
+                    <th>Winner</th>
+                  </tr>
+                </thead>
+                <tbody id="records-history-body"></tbody>
+              </table>
+            </div>
+            <p id="empty-records-history" class="empty-state">
+              No match history recorded yet.
+            </p>
+          </div>
+        </div>
+
+        <!-- Page: My Stats -->
+        <div id="page-mystats" class="app-page" hidden>
+          <div class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">Total Runs</span>
+              <strong id="stat-total-runs" class="stat-value">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Matches Played</span>
+              <strong id="stat-matches-played" class="stat-value">0</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Average Runs</span>
+              <strong id="stat-avg-runs" class="stat-value">0.00</strong>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Wins</span>
+              <strong id="stat-wins" class="stat-value">0</strong>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>Runs of Each Player</h2>
+            </div>
+            <div id="player-runs-wrap" class="table-wrap" hidden>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Player</th>
+                    <th>Matches</th>
+                    <th>Runs</th>
+                    <th>Avg</th>
+                  </tr>
+                </thead>
+                <tbody id="player-runs-body"></tbody>
+              </table>
+            </div>
+            <p id="empty-player-runs" class="empty-state">
+              No player runs recorded yet.
+            </p>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>My Matches</h2>
+            </div>
+            <div id="my-matches-wrap" class="table-wrap" hidden>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Opponent</th>
+                    <th>Runs</th>
+                    <th>Result</th>
+                  </tr>
+                </thead>
+                <tbody id="my-matches-body"></tbody>
+              </table>
+            </div>
+            <p id="empty-my-matches" class="empty-state">
+              You haven't completed any matches yet.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Battle Room / Hand Cricket View (Player & Spectator) -->
+      <section id="room-view" class="card card-wide game-card" aria-label="Hand Cricket Battle Room" hidden>
+        <header class="topbar room-header">
+          <div>
+            <div class="room-title-row">
+              <h1>Battle Room</h1>
+              <span id="room-status-pill" class="live-badge">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="room-status-text">Live</span>
+              </span>
+              <span id="spectator-pill" class="pill pill-warn" hidden>SPECTATING</span>
+            </div>
+            <p id="room-players-label" class="subtitle">-</p>
+          </div>
+          <button id="leave-room-btn" class="btn-secondary btn-sm" type="button">Leave room</button>
+        </header>
+
+        <div id="room-alert" class="alert" role="status" hidden></div>
+
+        <!-- Phase: Toss (flip / call / result) -->
+        <div id="toss-stage" class="game-stage" hidden>
+          <div class="coin-stage">
+            <div id="coin-disc" class="coin-disc" aria-hidden="true">
+              <span id="coin-face">?</span>
+            </div>
+          </div>
+          <h2 id="toss-heading" class="stage-title">Coin Toss</h2>
+          <p id="toss-message" class="stage-sub">-</p>
+
+          <div id="toss-actions" class="action-group"></div>
+        </div>
+
+        <!-- Phase: Ready Check -->
+        <div id="ready-stage" class="game-stage" hidden>
+          <h2 class="stage-title">Ready to Play?</h2>
+          <p id="ready-matchup" class="stage-sub">-</p>
+          <div id="ready-badges" class="ready-badges"></div>
+          <div class="action-group">
+            <button id="ready-btn" class="btn-primary btn-lg" type="button">I'm Ready!</button>
+          </div>
+        </div>
+
+        <!-- Phase: Playing -->
+        <div id="play-stage" class="play-stage" hidden>
+          <div class="match-meta-bar">
+            <span id="innings-badge" class="pill pill-accent">Innings 1</span>
+            <span id="ball-badge" class="pill pill-muted">Ball 1</span>
+            <span id="target-badge" class="pill pill-warn" hidden>Target: -</span>
+          </div>
+
+          <div class="scoreboard">
+            <div id="score-card-me" class="score-card">
+              <div class="score-top">
+                <span id="score-name-me" class="score-name">You</span>
+                <span id="score-role-me" class="role-badge">BAT</span>
+              </div>
+              <div id="score-val-me" class="score-value">0</div>
+              <div class="default-meter" title="Consecutive default picks (3 = forfeit)">
+                <span class="default-label">Misses</span>
+                <span id="defaults-me" class="default-dots"></span>
+              </div>
+            </div>
+
+            <div class="score-vs">VS</div>
+
+            <div id="score-card-opp" class="score-card">
+              <div class="score-top">
+                <span id="score-name-opp" class="score-name">Opponent</span>
+                <span id="score-role-opp" class="role-badge is-bowl">BOWL</span>
+              </div>
+              <div id="score-val-opp" class="score-value">0</div>
+              <div class="default-meter" title="Consecutive default picks (3 = forfeit)">
+                <span class="default-label">Misses</span>
+                <span id="defaults-opp" class="default-dots"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 10s Timer Bar -->
+          <div class="timer-panel">
+            <div class="timer-head">
+              <span id="timer-label" class="timer-label">Pick before 3s left</span>
+              <span id="timer-value" class="timer-value">10.0s</span>
+            </div>
+            <div class="timer-track">
+              <div id="timer-bar" class="timer-bar"></div>
+              <div class="timer-lock-marker" title="Selection locks at 3s remaining"></div>
+            </div>
+          </div>
+
+          <!-- Reveal Overlay / Result Card -->
+          <div id="reveal-panel" class="reveal-panel" hidden>
+            <div class="reveal-clash">
+              <div class="reveal-pick">
+                <span id="reveal-who-me" class="reveal-who">You</span>
+                <span id="reveal-num-me" class="reveal-num">-</span>
+                <span id="reveal-tag-me" class="default-tag" hidden>DEFAULT</span>
+              </div>
+              <div class="reveal-center">
+                <span id="reveal-outcome" class="reveal-outcome">-</span>
+              </div>
+              <div class="reveal-pick">
+                <span id="reveal-who-opp" class="reveal-who">Opponent</span>
+                <span id="reveal-num-opp" class="reveal-num">-</span>
+                <span id="reveal-tag-opp" class="default-tag" hidden>DEFAULT</span>
+              </div>
+            </div>
+            <p id="reveal-note" class="reveal-note">-</p>
+          </div>
+
+          <!-- 1 - 6 Number Picker -->
+          <div id="picker-panel" class="picker-panel">
+            <div class="picker-status-row">
+              <span id="my-pick-status" class="pick-status">Choose a number (1–6)</span>
+              <span id="opp-pick-status" class="pick-status is-muted">Opponent: thinking...</span>
+            </div>
+            <div id="digit-grid" class="digit-grid" role="group" aria-label="Pick a number from 1 to 6">
+              <button class="digit-btn" type="button" data-num="1">1</button>
+              <button class="digit-btn" type="button" data-num="2">2</button>
+              <button class="digit-btn" type="button" data-num="3">3</button>
+              <button class="digit-btn" type="button" data-num="4">4</button>
+              <button class="digit-btn" type="button" data-num="5">5</button>
+              <button class="digit-btn" type="button" data-num="6">6</button>
+            </div>
+          </div>
+
+          <div id="history-strip" class="history-strip" hidden></div>
+        </div>
+
+        <!-- Phase: Finished -->
+        <div id="finish-stage" class="game-stage" hidden>
+          <div id="finish-badge" class="trophy-badge" aria-hidden="true">W</div>
+          <h2 id="finish-title" class="stage-title">Match Over</h2>
+          <p id="finish-reason" class="stage-sub">-</p>
+
+          <div class="scoreboard finish-scores">
+            <div class="score-card">
+              <span id="final-name-me" class="score-name">You</span>
+              <div id="final-score-me" class="score-value">0</div>
+            </div>
+            <div class="score-vs">VS</div>
+            <div class="score-card">
+              <span id="final-name-opp" class="score-name">Opponent</span>
+              <div id="final-score-opp" class="score-value">0</div>
+            </div>
+          </div>
+
+          <div id="finish-history" class="history-strip" hidden></div>
+
+          <div class="action-group">
+            <button id="rematch-btn" class="btn-primary btn-lg" type="button">Play Again</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/config.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
