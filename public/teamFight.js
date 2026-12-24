@@ -594,6 +594,22 @@
           teamRevealOutcome.textContent = `+${res.runsScored}`;
         }
         teamRevealNote.textContent = res.note;
+
+        if (window.BallAnimationOverlay && res.picks) {
+          const bPick = res.picks[res.batterId] ? res.picks[res.batterId].number : null;
+          const wPick = res.picks[res.bowlerId] ? res.picks[res.bowlerId].number : null;
+          const ageMs = res.resolvedAt ? host.getServerNow() - res.resolvedAt : 0;
+          if (bPick && wPick && ageMs < 6000) {
+            window.BallAnimationOverlay.play({
+              key: `tf:${room.id}:${res.round}:${res.resolvedAt || ""}`,
+              outcome: res.outcome,
+              batterPick: bPick,
+              bowlerPick: wPick,
+              batterName: res.batterName,
+              bowlerName: res.bowlerName,
+            });
+          }
+        }
       } else {
         const ps = g.activePickStatuses || {};
         teamBatterStatus.textContent = `${g.activeBatterName}: ${ps.batterPicked ? "Locked in!" : "thinking..."}`;
@@ -613,6 +629,22 @@
     }
 
     if (g.phase === "finished") {
+      if (window.BallAnimationOverlay && g.lastRoundResult && g.lastRoundResult.picks) {
+        const res = g.lastRoundResult;
+        const bPick = res.picks[res.batterId] ? res.picks[res.batterId].number : null;
+        const wPick = res.picks[res.bowlerId] ? res.picks[res.bowlerId].number : null;
+        const ageMs = res.resolvedAt ? host.getServerNow() - res.resolvedAt : 99999;
+        if (bPick && wPick && ageMs < 5000) {
+          window.BallAnimationOverlay.play({
+            key: `tf:${room.id}:${res.round}:${res.resolvedAt || ""}`,
+            outcome: res.outcome,
+            batterPick: bPick,
+            bowlerPick: wPick,
+            batterName: res.batterName,
+            bowlerName: res.bowlerName,
+          });
+        }
+      }
       teamFinishBadge.classList.remove("is-win", "is-lose");
       if (!g.winnerTeamId) {
         teamFinishBadge.textContent = "=";
@@ -718,6 +750,7 @@
     currentTeamRoom = null;
     lastTeamSignature = "";
     teamRoomView.hidden = true;
+    if (window.BallAnimationOverlay) window.BallAnimationOverlay.hide();
   }
 
   function init(hostApi) {

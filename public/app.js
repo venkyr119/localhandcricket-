@@ -367,6 +367,7 @@ function showAuth() {
   outgoingChallengesById.clear();
   document.title = BASE_TITLE;
   if (window.TeamFightUI) window.TeamFightUI.hide();
+  if (window.BallAnimationOverlay) window.BallAnimationOverlay.hide();
 
   shell.classList.remove("is-wide");
   dashboardView.hidden = true;
@@ -388,6 +389,7 @@ function showHub(user, page = currentPage || "home") {
   lastLobbySignature = "";
   stopCountdown();
   if (window.TeamFightUI) window.TeamFightUI.hide();
+  if (window.BallAnimationOverlay) window.BallAnimationOverlay.hide();
 
   shell.classList.add("is-wide");
   authView.hidden = true;
@@ -1462,6 +1464,22 @@ function renderRoom(room) {
         revealOutcome.textContent = `+${res.runsScored}`;
       }
       revealNote.textContent = res.note;
+
+      if (window.BallAnimationOverlay && res.picks) {
+        const batPick = res.picks[res.batterId] ? res.picks[res.batterId].number : null;
+        const bowlPick = res.picks[res.bowlerId] ? res.picks[res.bowlerId].number : null;
+        const ageMs = res.resolvedAt ? getServerNow() - res.resolvedAt : 0;
+        if (batPick && bowlPick && ageMs < 6000) {
+          window.BallAnimationOverlay.play({
+            key: `1v1:${room.id}:${res.round}:${res.resolvedAt || ""}`,
+            outcome: res.outcome,
+            batterPick: batPick,
+            bowlerPick: bowlPick,
+            batterName: res.batterName,
+            bowlerName: res.bowlerName,
+          });
+        }
+      }
     } else {
       digitGrid.hidden = isSpectating;
       if (isSpectating) {
@@ -1493,6 +1511,22 @@ function renderRoom(room) {
 
   // FINISHED PHASE
   if (game.phase === "finished") {
+    if (window.BallAnimationOverlay && game.lastRoundResult && game.lastRoundResult.picks) {
+      const res = game.lastRoundResult;
+      const batPick = res.picks[res.batterId] ? res.picks[res.batterId].number : null;
+      const bowlPick = res.picks[res.bowlerId] ? res.picks[res.bowlerId].number : null;
+      const ageMs = res.resolvedAt ? getServerNow() - res.resolvedAt : 99999;
+      if (batPick && bowlPick && ageMs < 5000) {
+        window.BallAnimationOverlay.play({
+          key: `1v1:${room.id}:${res.round}:${res.resolvedAt || ""}`,
+          outcome: res.outcome,
+          batterPick: batPick,
+          bowlerPick: bowlPick,
+          batterName: res.batterName,
+          bowlerName: res.bowlerName,
+        });
+      }
+    }
     const isTie = !game.winnerId;
     const winner = playerById(game.winnerId);
     finishBadge.classList.remove("is-win", "is-lose");
