@@ -130,8 +130,8 @@ const finishHistory = document.getElementById("finish-history");
 const rematchBtn = document.getElementById("rematch-btn");
 
 const BASE_TITLE = document.title;
-const LOBBY_POLL_MS = 1500;
-const ROOM_POLL_MS = 500;
+const FALLBACK_LOBBY_POLL_MS = 5000;
+const FALLBACK_ROOM_POLL_MS = 2500;
 const TIMER_TICK_MS = 100;
 
 const API_BASE_URL = (
@@ -148,6 +148,7 @@ let isSpectating = false;
 let serverClockOffset = 0;
 let pollTimer = null;
 let countdownTimer = null;
+let eventSource = null;
 let isPolling = false;
 let lastLobbySignature = "";
 let lastRoomUiSignature = "";
@@ -244,9 +245,69 @@ function formatPhaseLabel(match) {
   return `Innings ${match.innings} · Ball ${match.round}${targetText}`;
 }
 
+function closeEventStream() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+}
+
+function connectEventStream(roomId = null) {
+  closeEventStream();
+  if (!currentUser || typeof window.EventSource !== "function") {
+    startPolling(roomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
+    return;
+  }
+
+  const query = roomId ? `?roomId=${encodeURIComponent(roomId)}` : "";
+  const url = `${API_BASE_URL}/api/events${query}`;
+  const es = new EventSource(url, { withCredentials: Boolean(API_BASE_URL) });
+  eventSource = es;
+
+  es.addEventListener("open", () => {
+    // Connected via real-time push — stop fallback polling to save mobile battery/data
+    stopPolling();
+  });
+
+  es.addEventListener("lobby", () => {
+    if (!currentRoomId) {
+      refreshLobby();
+    }
+  });
+
+  es.addEventListener("room", (event) => {
+    if (!currentRoomId) return;
+    try {
+      const payload = JSON.parse(event.data);
+      if (payload && payload.room) {
+        renderRoom(payload.room);
+      }
+    } catch {
+      refreshRoom();
+    }
+  });
+
+  es.addEventListener("records", () => {
+    if (currentRoomId) return;
+    if (currentPage === "records") {
+      refreshRecords();
+    } else if (currentPage === "mystats") {
+      refreshMyStats();
+    }
+  });
+
+  es.addEventListener("error", () => {
+    // Fall back to lightweight polling while EventSource reconnects
+    if (!pollTimer && currentUser) {
+      startPolling(currentRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
+    }
+  });
+}
+
 function showAuth() {
   stopPolling();
   stopCountdown();
+  closeEventStream();
   currentUser = null;
   currentRoomId = null;
   currentRoom = null;
@@ -284,7 +345,7 @@ function showHub(user, page = currentPage || "home") {
   userEmail.textContent = currentUser.email;
 
   setActivePage(page);
-  startPolling(LOBBY_POLL_MS);
+  connectEventStream(null);
 }
 
 function showRoom(room) {
@@ -302,7 +363,7 @@ function showRoom(room) {
   clearBanner(roomAlert);
 
   renderRoom(room);
-  startPolling(ROOM_POLL_MS);
+  connectEventStream(room.id);
   startCountdown();
 }
 
@@ -1179,10 +1240,8 @@ async function runPollTick() {
     if (currentRoomId) {
       await refreshRoom();
     } else if (currentPage === "records") {
-      await refreshLobby();
       await refreshRecords();
     } else if (currentPage === "mystats") {
-      await refreshLobby();
       await refreshMyStats();
     } else {
       await refreshLobby();
@@ -1191,6 +1250,23 @@ async function runPollTick() {
     isPolling = false;
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !currentUser) return;
+  if (currentRoomId) {
+    refreshRoom();
+    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+      connectEventStream(currentRoomId);
+    }
+  } else {
+    refreshLobby();
+    if (currentPage === "records") refreshRecords();
+    if (currentPage === "mystats") refreshMyStats();
+    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+      connectEventStream(null);
+    }
+  }
+});
 
 navButtons.forEach((btn) => {
   btn.addEventListener("click", () => setActivePage(btn.dataset.page));

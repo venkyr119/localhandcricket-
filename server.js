@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { promisify } = require("util");
+const db = require("./db");
 
 const scryptAsync = promisify(crypto.scrypt);
 
@@ -77,12 +78,19 @@ const MAX_BALL_HISTORY = 30;
 // In-memory store tuning for 100+ users & 50+ concurrent live battle rooms
 const FLUSH_DEBOUNCE_MS = 300;
 const PRUNE_INTERVAL_MS = 30 * 1000;
+const GAME_TICK_MS = 500;
+const SSE_HEARTBEAT_MS = 10 * 1000;
 const MAX_CLOSED_ROOMS = 50;
 const CLOSED_ROOM_TTL_MS = 60 * 60 * 1000; // 1 hour
 const RESOLVED_CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 // In-memory presence map: userId -> lastSeen timestamp (ms)
 const activePresence = new Map();
+// Active SSE streams: clientId -> { res, userId, roomId }
+const sseClients = new Map();
+let nextSseClientId = 1;
+let cachedStats = null;
+let lobbyBroadcastTimer = null;
 
 // In-memory JSON store & flush coordination
 const store = {
@@ -103,6 +111,8 @@ const storeFiles = {
 const flushTimers = new Map();
 const dirtyKeys = new Set();
 let pruneTimer = null;
+let gameTickTimer = null;
+let sseHeartbeatTimer = null;
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -191,6 +201,10 @@ function flushKey(key) {
     flushTimers.delete(key);
   }
   dirtyKeys.delete(key);
+  // Skip local JSON disk writes for durable tables when Neon Postgres is enabled
+  if (db.isEnabled() && (key === "users" || key === "sessions" || key === "matches")) {
+    return;
+  }
   try {
     writeJsonFile(storeFiles[key], store[key]);
   } catch (err) {
@@ -231,14 +245,24 @@ function pruneStore(now = Date.now()) {
       sessionsChanged = true;
     }
   }
-  if (sessionsChanged) scheduleFlush("sessions");
+  if (sessionsChanged) {
+    scheduleFlush("sessions");
+    if (db.isEnabled()) {
+      db.pruneExpiredSessions(now).catch((err) =>
+        console.error("Failed to prune Postgres sessions:", err.message)
+      );
+    }
+  }
 
   // Prune stale presence entries
+  let presenceChanged = false;
   for (const [userId, lastSeen] of activePresence.entries()) {
     if (now - lastSeen > ACTIVE_WINDOW_MS) {
       activePresence.delete(userId);
+      presenceChanged = true;
     }
   }
+  if (presenceChanged) scheduleLobbyBroadcast();
 
   // Prune resolved challenges older than RESOLVED_CHALLENGE_TTL_MS
   const nextChallenges = store.challenges.filter((c) => {
@@ -283,6 +307,12 @@ function saveUsers(users) {
   flushKey("users");
 }
 
+function saveUserRecord(user) {
+  if (db.isEnabled()) {
+    db.upsertUser(user).catch((err) => console.error("Failed to save user to Postgres:", err.message));
+  }
+}
+
 function readSessions() {
   ensureStoreLoaded();
   return store.sessions;
@@ -301,6 +331,7 @@ function readChallenges() {
 function saveChallenges(challenges) {
   store.challenges = challenges;
   scheduleFlush("challenges");
+  scheduleLobbyBroadcast();
 }
 
 function readRooms() {
@@ -311,6 +342,57 @@ function readRooms() {
 function saveRooms(rooms) {
   store.rooms = rooms;
   scheduleFlush("rooms");
+  scheduleLobbyBroadcast();
+}
+
+function writeSseEvent(client, eventName, payload) {
+  try {
+    client.res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+  } catch {
+    sseClients.delete(client.id);
+  }
+}
+
+function scheduleLobbyBroadcast() {
+  if (sseClients.size === 0 || lobbyBroadcastTimer) return;
+  lobbyBroadcastTimer = setTimeout(() => {
+    lobbyBroadcastTimer = null;
+    for (const client of sseClients.values()) {
+      if (!client.roomId) {
+        writeSseEvent(client, "lobby", { ts: Date.now() });
+      }
+    }
+  }, 50);
+  if (typeof lobbyBroadcastTimer.unref === "function") lobbyBroadcastTimer.unref();
+}
+
+function broadcastRoomUpdate(room, now = Date.now()) {
+  if (!room || sseClients.size === 0) return;
+  for (const client of sseClients.values()) {
+    if (client.roomId === room.id) {
+      writeSseEvent(client, "room", { room: sanitizeRoomForUser(room, client.userId, now) });
+    }
+  }
+}
+
+function broadcastRecordsUpdate() {
+  if (sseClients.size === 0) return;
+  for (const client of sseClients.values()) {
+    if (!client.roomId) {
+      writeSseEvent(client, "records", { ts: Date.now() });
+    }
+  }
+}
+
+function getCachedRankings() {
+  if (!cachedStats) {
+    cachedStats = buildPlayerStatsList(readMatches());
+  }
+  return cachedStats;
+}
+
+function invalidateStatsCache() {
+  cachedStats = null;
 }
 
 function readMatches() {
@@ -349,7 +431,14 @@ function recordFinishedMatch(room) {
 
   matches.push(record);
   saveMatches(matches);
+  invalidateStatsCache();
   game.recorded = true;
+  if (db.isEnabled()) {
+    db.insertMatch(record).catch((err) =>
+      console.error("Failed to insert match into Postgres:", err.message)
+    );
+  }
+  broadcastRecordsUpdate();
 }
 
 function buildPlayerStatsList(matches) {
@@ -392,11 +481,17 @@ function buildPlayerStatsList(matches) {
 }
 
 function touchPresence(userId) {
+  const wasActive = isUserActive(userId);
   activePresence.set(userId, Date.now());
+  if (!wasActive) {
+    scheduleLobbyBroadcast();
+  }
 }
 
 function removePresence(userId) {
-  activePresence.delete(userId);
+  if (activePresence.delete(userId)) {
+    scheduleLobbyBroadcast();
+  }
 }
 
 function isUserActive(userId, now = Date.now()) {
@@ -708,6 +803,7 @@ function closeActiveRoomsForUser(user) {
       room.closedAt = nowIso;
       room.closedBy = user.name;
       room.closeReason = `${user.name} left the battle room.`;
+      broadcastRoomUpdate(room);
       changed = true;
     }
   }
@@ -819,12 +915,18 @@ function createSession(userId) {
     }
   }
 
-  sessions[tokenHash] = {
+  const session = {
     userId,
     createdAt: new Date(now).toISOString(),
     expiresAt: now + SESSION_TTL_MS,
   };
+  sessions[tokenHash] = session;
   saveSessions(sessions);
+  if (db.isEnabled()) {
+    db.upsertSession(tokenHash, session).catch((err) =>
+      console.error("Failed to save session to Postgres:", err.message)
+    );
+  }
   return token;
 }
 
@@ -841,6 +943,11 @@ function getAuthenticatedUser(req) {
   if (session.expiresAt <= Date.now()) {
     delete sessions[tokenHash];
     saveSessions(sessions);
+    if (db.isEnabled()) {
+      db.deleteSessionByHash(tokenHash).catch((err) =>
+        console.error("Failed to delete expired session from Postgres:", err.message)
+      );
+    }
     return null;
   }
 
@@ -861,6 +968,11 @@ function deleteSession(req) {
   if (sessions[tokenHash]) {
     delete sessions[tokenHash];
     saveSessions(sessions);
+    if (db.isEnabled()) {
+      db.deleteSessionByHash(tokenHash).catch((err) =>
+        console.error("Failed to delete session from Postgres:", err.message)
+      );
+    }
   }
 }
 
@@ -984,6 +1096,7 @@ async function handleApiRequest(req, res, pathname) {
 
     users.push(newUser);
     saveUsers(users);
+    saveUserRecord(newUser);
 
     const token = createSession(newUser.id);
     touchPresence(newUser.id);
@@ -1054,6 +1167,45 @@ async function handleApiRequest(req, res, pathname) {
   }
   const currentUser = auth.user;
   touchPresence(currentUser.id);
+
+  if (req.method === "GET" && pathname === "/api/events") {
+    const requestUrl = new URL(req.url, `http://${req.headers.host || DEFAULT_HOST_HEADER}`);
+    const roomIdParam = (requestUrl.searchParams.get("roomId") || "").trim() || null;
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+    const clientId = nextSseClientId++;
+    const client = { id: clientId, res, userId: currentUser.id, roomId: roomIdParam };
+    sseClients.set(clientId, client);
+    writeSseEvent(client, "connected", { ts: Date.now() });
+
+    if (roomIdParam) {
+      const rooms = readRooms();
+      const room = rooms.find((r) => r.id === roomIdParam);
+      if (room) {
+        const now = Date.now();
+        if (advanceGameState(room, now)) {
+          saveRooms(rooms);
+          broadcastRoomUpdate(room, now);
+        } else {
+          writeSseEvent(client, "room", { room: sanitizeRoomForUser(room, currentUser.id, now) });
+        }
+      }
+    } else {
+      writeSseEvent(client, "lobby", { ts: Date.now() });
+    }
+
+    req.on("close", () => {
+      sseClients.delete(clientId);
+    });
+    return;
+  }
 
   if (req.method === "GET" && pathname === "/api/lobby") {
     const now = Date.now();
@@ -1132,7 +1284,7 @@ async function handleApiRequest(req, res, pathname) {
 
   if (req.method === "GET" && pathname === "/api/records") {
     const matches = readMatches();
-    const rankings = buildPlayerStatsList(matches);
+    const rankings = getCachedRankings();
     const topPlayers = rankings.slice(0, 3);
     const history = [...matches].sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
 
@@ -1145,7 +1297,7 @@ async function handleApiRequest(req, res, pathname) {
 
   if (req.method === "GET" && pathname === "/api/mystats") {
     const matches = readMatches();
-    const playerRuns = buildPlayerStatsList(matches);
+    const playerRuns = getCachedRankings();
     const mySummary = playerRuns.find((entry) => entry.playerId === currentUser.id) || {
       playerId: currentUser.id,
       playerName: currentUser.name,
@@ -1408,6 +1560,7 @@ async function handleApiRequest(req, res, pathname) {
       game.phase = "toss_wait_call";
       game.tossFlippedAt = now;
       saveRooms(rooms);
+      broadcastRoomUpdate(room, now);
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
 
@@ -1430,6 +1583,7 @@ async function handleApiRequest(req, res, pathname) {
       game.tossWinnerId = result === call ? game.tossCallerId : game.tossFlipperId;
       game.phase = "toss_result";
       saveRooms(rooms);
+      broadcastRoomUpdate(room, now);
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
 
@@ -1455,6 +1609,7 @@ async function handleApiRequest(req, res, pathname) {
       game.readyPlayerIds = [];
       game.phase = "ready_check";
       saveRooms(rooms);
+      broadcastRoomUpdate(room, now);
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
 
@@ -1487,6 +1642,7 @@ async function handleApiRequest(req, res, pathname) {
         startNewRound(game, now);
       }
       saveRooms(rooms);
+      broadcastRoomUpdate(room, now);
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
 
@@ -1505,6 +1661,7 @@ async function handleApiRequest(req, res, pathname) {
       if (now >= game.roundPickDeadlineAt) {
         advanceGameState(room, now);
         saveRooms(rooms);
+        broadcastRoomUpdate(room, now);
         return sendJson(res, 409, {
           error: "Selection window closed! Random default pick applied.",
           room: sanitizeRoomForUser(room, currentUser.id, now),
@@ -1522,6 +1679,7 @@ async function handleApiRequest(req, res, pathname) {
         resolveCurrentRound(room, now, false);
       }
       saveRooms(rooms);
+      broadcastRoomUpdate(room, now);
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
 
@@ -1541,6 +1699,7 @@ async function handleApiRequest(req, res, pathname) {
         room.game = createInitialGame(nextPlayers);
       }
       saveRooms(rooms);
+      broadcastRoomUpdate(room, now);
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
   }
@@ -1563,6 +1722,7 @@ async function handleApiRequest(req, res, pathname) {
       room.closedBy = currentUser.name;
       room.closeReason = `${currentUser.name} left the battle room.`;
       saveRooms(rooms);
+      broadcastRoomUpdate(room);
     }
 
     return sendJson(res, 200, {
@@ -1606,19 +1766,69 @@ function serveConfigScript(req, res) {
   res.end(body);
 }
 
-function createServer() {
-  initStore();
+function runGameTick() {
+  const now = Date.now();
+  const rooms = readRooms();
+  let anyChanged = false;
+  for (const room of rooms) {
+    if (room.status === "active" && advanceGameState(room, now)) {
+      anyChanged = true;
+      broadcastRoomUpdate(room, now);
+    }
+  }
+  if (anyChanged) {
+    saveRooms(rooms);
+  }
+}
+
+function sendSseHeartbeat() {
+  const now = Date.now();
+  for (const client of sseClients.values()) {
+    activePresence.set(client.userId, now);
+    try {
+      client.res.write(": keep-alive\n\n");
+    } catch {
+      sseClients.delete(client.id);
+    }
+  }
+}
+
+function createServer(options = {}) {
+  if (!options.skipInitStore) {
+    initStore();
+    invalidateStatsCache();
+  }
   pruneStore();
 
   if (!pruneTimer) {
     pruneTimer = setInterval(() => pruneStore(), PRUNE_INTERVAL_MS);
     if (typeof pruneTimer.unref === "function") pruneTimer.unref();
   }
+  if (!gameTickTimer) {
+    gameTickTimer = setInterval(runGameTick, GAME_TICK_MS);
+    if (typeof gameTickTimer.unref === "function") gameTickTimer.unref();
+  }
+  if (!sseHeartbeatTimer) {
+    sseHeartbeatTimer = setInterval(sendSseHeartbeat, SSE_HEARTBEAT_MS);
+    if (typeof sseHeartbeatTimer.unref === "function") sseHeartbeatTimer.unref();
+  }
 
   return http.createServer(async (req, res) => {
     try {
       const requestUrl = new URL(req.url, `http://${req.headers.host || DEFAULT_HOST_HEADER}`);
       const pathname = requestUrl.pathname;
+
+      if (pathname === "/health" && (req.method === "GET" || req.method === "HEAD")) {
+        const rooms = readRooms();
+        const activeRooms = rooms.filter((r) => r.status === "active").length;
+        return sendJson(res, 200, {
+          status: "ok",
+          storage: db.isEnabled() ? "postgres" : "json",
+          activeRooms,
+          onlineUsers: activePresence.size,
+          sseClients: sseClients.size,
+        });
+      }
 
       if (pathname.startsWith("/api/")) {
         const corsHeaders = getCorsHeaders(req);
@@ -1660,10 +1870,41 @@ function createServer() {
   });
 }
 
-if (require.main === module) {
-  const server = createServer();
-  const handleShutdown = () => {
+async function startApp() {
+  if (db.isEnabled()) {
+    console.log("Connecting to Postgres database...");
+    await db.initDb();
+    const durable = await db.loadDurableData();
+    store.users = durable.users;
+    store.sessions = durable.sessions;
+    store.matches = durable.matches;
+    const loadedChallenges = readJsonFile(CHALLENGES_FILE, []);
+    const loadedRooms = readJsonFile(ROOMS_FILE, []);
+    store.challenges = Array.isArray(loadedChallenges) ? loadedChallenges : [];
+    store.rooms = Array.isArray(loadedRooms) ? loadedRooms : [];
+    store.loaded = true;
+    invalidateStatsCache();
+    console.log(
+      `Postgres ready (${store.users.length} users, ${store.matches.length} matches loaded).`
+    );
+  } else {
+    initStore();
+    invalidateStatsCache();
+    console.log("DATABASE_URL not set — using local JSON storage in data/.");
+  }
+
+  const server = createServer({ skipInitStore: true });
+  const handleShutdown = async () => {
+    for (const client of sseClients.values()) {
+      try {
+        client.res.end();
+      } catch {
+        // Ignore close error
+      }
+    }
+    sseClients.clear();
     flushAll();
+    await db.closeDb().catch(() => {});
     server.close(() => process.exit(0));
   };
   process.on("SIGINT", handleShutdown);
@@ -1672,6 +1913,13 @@ if (require.main === module) {
 
   server.listen(PORT, HOST, () => {
     console.log(`Server running at ${APP_URL} (listening on ${HOST}:${PORT})`);
+  });
+}
+
+if (require.main === module) {
+  startApp().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
   });
 }
 

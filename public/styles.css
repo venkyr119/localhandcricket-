@@ -543,6 +543,11 @@ body {
   background: var(--surface);
 }
 
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .btn-primary,
 .btn-secondary {
   width: 100%;
@@ -1124,6 +1129,8 @@ body {
   font-size: 1.45rem;
   font-weight: 800;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition: transform 90ms ease, border-color 140ms ease, background 140ms ease, color 140ms ease;
 }
 

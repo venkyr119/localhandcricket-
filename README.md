@@ -32,6 +32,25 @@ Then open <http://localhost:3000> (or your LAN URL, e.g. `http://<your-local-ip>
 
 To test with two players locally, open the app in two different browsers, an incognito window, or a phone on the same Wi-Fi network.
 
+## Deploy free on Render + Neon (recommended for mobile)
+
+This repo includes `render.yaml`, `db.js` (Neon Postgres with local JSON fallback), `GET /health`, and real-time **Server-Sent Events (`GET /api/events`)** so mobile players get instant updates without polling lag.
+
+1. **Create a free Neon Postgres DB** at <https://neon.tech> and copy the **Connection String** (`DATABASE_URL`).
+2. **Deploy on Render** at <https://render.com>:
+   - **New + → Web Service** (or Blueprint using `render.yaml`) → connect this GitHub repo.
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+   - **Instance Type:** `Free`
+   - **Health Check Path:** `/health`
+   - **Environment Variables:** `HOST=0.0.0.0`, `DATABASE_URL=<your-neon-connection-string>`, `APP_URL=https://<your-service>.onrender.com`
+3. *(Optional)* Import existing local `data/users.json` and `data/matches.json` into Neon once:
+   ```powershell
+   $env:DATABASE_URL="<your-neon-connection-string>"; node scripts/migrate-to-db.js
+   ```
+
+When `DATABASE_URL` is **not** set locally, the app automatically falls back to local JSON files in `data/`.
+
 ## Share on the internet (ngrok)
 
 1. Install ngrok (if not installed) and update to the latest agent version:
