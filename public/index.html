@@ -2,19 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f141e" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Local Hand Cricket</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <main id="shell" class="shell">
       <!-- Auth View -->
-      <section id="auth-view" class="card" aria-label="Authentication">
+      <section id="auth-view" class="card auth-screen" aria-label="Authentication">
         <header class="brand">
           <div class="brand-mark" aria-hidden="true">H</div>
           <div>
             <h1>Local Hand Cricket</h1>
-            <p class="subtitle">Signup &amp; login backed by JSON storage</p>
+            <p class="subtitle">Real-time 1v1 hand cricket on mobile</p>
           </div>
         </header>
 
@@ -153,12 +158,12 @@
         </form>
       </section>
 
-      <!-- Authenticated Hub (Global Nav + 4 Pages) -->
-      <section id="dashboard-view" class="card card-wide" aria-label="Local Hand Cricket App" hidden>
+      <!-- Authenticated Hub (Global Bottom Nav + 4 Pages) -->
+      <section id="dashboard-view" class="card card-wide app-screen" aria-label="Local Hand Cricket App" hidden>
         <header class="topbar hub-topbar">
           <div class="brand-compact">
             <div id="user-avatar" class="brand-mark avatar" aria-hidden="true">U</div>
-            <div>
+            <div class="brand-copy">
               <h1 id="user-name">User</h1>
               <p id="user-email" class="subtitle">-</p>
             </div>
@@ -166,159 +171,345 @@
           <button id="logout-btn" class="btn-secondary btn-sm" type="button">Log out</button>
         </header>
 
-        <nav class="global-nav" aria-label="Primary navigation">
-          <button class="nav-btn is-active" type="button" data-page="home">Home</button>
-          <button class="nav-btn" type="button" data-page="challenge">
-            Challenge
-            <span id="nav-invite-badge" class="nav-badge" hidden>0</span>
+        <div class="app-scroll">
+          <div id="lobby-alert" class="alert" role="status" hidden></div>
+
+          <!-- Always show urgent incoming invites on Home/Challenge -->
+          <div id="invites-section" class="section-block" hidden>
+            <div class="section-head">
+              <h2>Challenge Invites</h2>
+              <span id="invites-count" class="pill pill-accent">0</span>
+            </div>
+            <ul id="invites-list" class="user-list"></ul>
+          </div>
+
+          <!-- Page: Home (Live Matches / Spectator Access) -->
+          <div id="page-home" class="app-page">
+            <div class="section-head">
+              <h2>Live Matches</h2>
+              <span class="live-badge">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="live-count">0 live</span>
+              </span>
+            </div>
+            <ul id="live-matches-list" class="user-list"></ul>
+            <div id="empty-live" class="empty-state">
+              <p>No live matches right now. Challenge an active player to start one!</p>
+              <button id="go-challenge-btn" class="btn-primary btn-sm" type="button">Go to Challenge</button>
+            </div>
+          </div>
+
+          <!-- Page: Challenge (1v1 + Team Fight) -->
+          <div id="page-challenge" class="app-page" hidden>
+            <div class="tabs mode-tabs" role="tablist" aria-label="Challenge mode">
+              <button
+                id="challenge-mode-1v1"
+                class="tab is-active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+              >
+                1v1
+              </button>
+              <button
+                id="challenge-mode-team"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                Team Fight
+              </button>
+            </div>
+
+            <div id="challenge-panel-1v1">
+              <div class="section-head">
+                <h2>Available Players</h2>
+                <span class="live-badge">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span id="active-count">0 available</span>
+                </span>
+              </div>
+              <ul id="active-users-list" class="user-list"></ul>
+              <p id="empty-users" class="empty-state">
+                No other available players right now. Players already in a battle room are hidden here.
+              </p>
+            </div>
+
+            <div id="challenge-panel-team" hidden>
+              <form id="create-team-form" class="team-create-card" novalidate>
+                <div class="section-head">
+                  <h2>Create Team Fight Room</h2>
+                  <span class="pill pill-accent">Up to 8 vs 8</span>
+                </div>
+                <div class="team-name-inputs">
+                  <input
+                    id="team-a-name-input"
+                    type="text"
+                    maxlength="24"
+                    placeholder="Team 1 name (e.g. Strikers)"
+                    required
+                  />
+                  <input
+                    id="team-b-name-input"
+                    type="text"
+                    maxlength="24"
+                    placeholder="Team 2 name (e.g. Royals)"
+                    required
+                  />
+                </div>
+                <button id="create-team-btn" class="btn-primary btn-sm" type="submit">
+                  + Create Team Room
+                </button>
+              </form>
+
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Open Team Rooms</h2>
+                  <span id="open-team-count" class="pill pill-muted">0 open</span>
+                </div>
+                <ul id="open-team-rooms-list" class="user-list"></ul>
+                <p id="empty-team-rooms" class="empty-state">
+                  No open Team Fight rooms yet. Create one above to invite friends!
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Page: Records (Separate 1v1 & Team Match History + Captain Stats) -->
+          <div id="page-records" class="app-page" hidden>
+            <div class="tabs mode-tabs" role="tablist" aria-label="Records mode">
+              <button
+                id="records-tab-1v1"
+                class="tab is-active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+              >
+                1 vs 1
+              </button>
+              <button
+                id="records-tab-team"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                Team Fight
+              </button>
+            </div>
+
+            <div id="records-panel-1v1">
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Top 3 Players (by Avg)</h2>
+                </div>
+                <div id="top-players-grid" class="top-players-grid"></div>
+                <p id="empty-top-players" class="empty-state">
+                  No completed 1v1 matches yet. Finish a match to see the top 3 rankings!
+                </p>
+              </div>
+
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>1 vs 1 Match History</h2>
+                  <span id="history-count" class="pill pill-muted">0 matches</span>
+                </div>
+                <p class="tap-hint">Tap any match to view the Cricbuzz-style scorecard.</p>
+                <div id="history-table-wrap" class="table-wrap" hidden>
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Match</th>
+                        <th>Scores</th>
+                        <th>Winner</th>
+                      </tr>
+                    </thead>
+                    <tbody id="records-history-body"></tbody>
+                  </table>
+                </div>
+                <p id="empty-records-history" class="empty-state">
+                  No 1v1 match history recorded yet.
+                </p>
+              </div>
+            </div>
+
+            <div id="records-panel-team" hidden>
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Captain Stats</h2>
+                </div>
+                <div id="captain-stats-wrap" class="table-wrap" hidden>
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Captain</th>
+                        <th>Runs</th>
+                        <th>Avg</th>
+                        <th>Econ</th>
+                      </tr>
+                    </thead>
+                    <tbody id="captain-stats-body"></tbody>
+                  </table>
+                </div>
+                <p id="empty-captain-stats" class="empty-state">
+                  No Team Fight captain records yet.
+                </p>
+              </div>
+
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Team Match History</h2>
+                  <span id="team-history-count" class="pill pill-muted">0 matches</span>
+                </div>
+                <p class="tap-hint">Tap any match to view the Cricbuzz-style scorecard.</p>
+                <div id="team-history-table-wrap" class="table-wrap" hidden>
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Teams</th>
+                        <th>Scores</th>
+                        <th>Winner</th>
+                      </tr>
+                    </thead>
+                    <tbody id="team-records-history-body"></tbody>
+                  </table>
+                </div>
+                <p id="empty-team-records-history" class="empty-state">
+                  No Team Fight matches recorded yet.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Page: My Stats (Combined 1v1 + Team Fight + Bowling Economy + Captain Stats) -->
+          <div id="page-mystats" class="app-page" hidden>
+            <div class="stats-grid stats-grid-5">
+              <div class="stat-card">
+                <span class="stat-label">Total Runs</span>
+                <strong id="stat-total-runs" class="stat-value">0</strong>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">Matches</span>
+                <strong id="stat-matches-played" class="stat-value">0</strong>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">Avg Runs</span>
+                <strong id="stat-avg-runs" class="stat-value">0.00</strong>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">Economy</span>
+                <strong id="stat-economy" class="stat-value">0.00</strong>
+              </div>
+              <div class="stat-card stat-card-wide">
+                <span class="stat-label">Wins (1v1 + Team)</span>
+                <strong id="stat-wins" class="stat-value">0</strong>
+              </div>
+            </div>
+
+            <div id="my-captain-card" class="section-block" hidden>
+              <div class="section-head">
+                <h2>My Captain Stats</h2>
+                <span class="pill pill-warn">CAPTAIN</span>
+              </div>
+              <div class="stats-grid">
+                <div class="stat-card">
+                  <span class="stat-label">Capt. Runs</span>
+                  <strong id="cap-stat-runs" class="stat-value">0</strong>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-label">Capt. Avg</span>
+                  <strong id="cap-stat-avg" class="stat-value">0.00</strong>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-label">Capt. Econ</span>
+                  <strong id="cap-stat-econ" class="stat-value">0.00</strong>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-label">Capt. Wins</span>
+                  <strong id="cap-stat-wins" class="stat-value">0</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head">
+                <h2>Runs of Each Player (All Modes)</h2>
+              </div>
+              <div id="player-runs-wrap" class="table-wrap" hidden>
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>M</th>
+                      <th>Runs</th>
+                      <th>Avg</th>
+                      <th>Econ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="player-runs-body"></tbody>
+                </table>
+              </div>
+              <p id="empty-player-runs" class="empty-state">
+                No player runs recorded yet.
+              </p>
+            </div>
+
+            <div class="section-block">
+              <div class="section-head">
+                <h2>My Matches</h2>
+              </div>
+              <div id="my-matches-wrap" class="table-wrap" hidden>
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Opponent</th>
+                      <th>Runs</th>
+                      <th>Result</th>
+                    </tr>
+                  </thead>
+                  <tbody id="my-matches-body"></tbody>
+                </table>
+              </div>
+              <p id="empty-my-matches" class="empty-state">
+                You haven't completed any matches yet.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <nav class="global-nav bottom-nav" aria-label="Primary navigation">
+          <button class="nav-btn is-active" type="button" data-page="home">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z" />
+            </svg>
+            <span>Home</span>
           </button>
-          <button class="nav-btn" type="button" data-page="records">Records</button>
-          <button class="nav-btn" type="button" data-page="mystats">My Stats</button>
+          <button class="nav-btn" type="button" data-page="challenge">
+            <span class="nav-icon-wrap">
+              <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8Z" />
+              </svg>
+              <span id="nav-invite-badge" class="nav-badge" hidden>0</span>
+            </span>
+            <span>Challenge</span>
+          </button>
+          <button class="nav-btn" type="button" data-page="records">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 4h10v3a5 5 0 0 1-10 0V4Zm-2 1h2v2a3 3 0 0 1-2-2Zm14 0h-2v2a3 3 0 0 0 2-2ZM11 13h2v4h3v2H8v-2h3v-4Z" />
+            </svg>
+            <span>Records</span>
+          </button>
+          <button class="nav-btn" type="button" data-page="mystats">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 19h16v2H4v-2Zm2-7h3v6H6v-6Zm5-5h3v11h-3V7Zm5 3h3v8h-3v-8Z" />
+            </svg>
+            <span>My Stats</span>
+          </button>
         </nav>
-
-        <div id="lobby-alert" class="alert" role="status" hidden></div>
-
-        <!-- Always show urgent incoming invites on Home/Challenge -->
-        <div id="invites-section" class="section-block" hidden>
-          <div class="section-head">
-            <h2>Challenge Invites</h2>
-            <span id="invites-count" class="pill pill-accent">0</span>
-          </div>
-          <ul id="invites-list" class="user-list"></ul>
-        </div>
-
-        <!-- Page: Home (Live Matches / Spectator Access) -->
-        <div id="page-home" class="app-page">
-          <div class="section-head">
-            <h2>Live Matches</h2>
-            <span class="live-badge">
-              <span class="dot" aria-hidden="true"></span>
-              <span id="live-count">0 live</span>
-            </span>
-          </div>
-          <ul id="live-matches-list" class="user-list"></ul>
-          <div id="empty-live" class="empty-state">
-            <p>No live matches right now. Challenge an active player to start one!</p>
-            <button id="go-challenge-btn" class="btn-primary btn-sm" type="button">Go to Challenge</button>
-          </div>
-        </div>
-
-        <!-- Page: Challenge (Available Players Not in Any Battle Room) -->
-        <div id="page-challenge" class="app-page" hidden>
-          <div class="section-head">
-            <h2>Available Players</h2>
-            <span class="live-badge">
-              <span class="dot" aria-hidden="true"></span>
-              <span id="active-count">0 available</span>
-            </span>
-          </div>
-          <ul id="active-users-list" class="user-list"></ul>
-          <p id="empty-users" class="empty-state">
-            No other available players right now. Players already in a battle room are hidden here.
-          </p>
-        </div>
-
-        <!-- Page: Records (Top 3 by Avg + Match History) -->
-        <div id="page-records" class="app-page" hidden>
-          <div class="section-block">
-            <div class="section-head">
-              <h2>Top 3 Players (by Avg Runs)</h2>
-            </div>
-            <div id="top-players-grid" class="top-players-grid"></div>
-            <p id="empty-top-players" class="empty-state">
-              No completed matches yet. Finish a match to see the top 3 rankings!
-            </p>
-          </div>
-
-          <div class="section-block">
-            <div class="section-head">
-              <h2>Match History</h2>
-              <span id="history-count" class="pill pill-muted">0 matches</span>
-            </div>
-            <div id="history-table-wrap" class="table-wrap" hidden>
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Match</th>
-                    <th>Scores</th>
-                    <th>Winner</th>
-                  </tr>
-                </thead>
-                <tbody id="records-history-body"></tbody>
-              </table>
-            </div>
-            <p id="empty-records-history" class="empty-state">
-              No match history recorded yet.
-            </p>
-          </div>
-        </div>
-
-        <!-- Page: My Stats -->
-        <div id="page-mystats" class="app-page" hidden>
-          <div class="stats-grid">
-            <div class="stat-card">
-              <span class="stat-label">Total Runs</span>
-              <strong id="stat-total-runs" class="stat-value">0</strong>
-            </div>
-            <div class="stat-card">
-              <span class="stat-label">Matches Played</span>
-              <strong id="stat-matches-played" class="stat-value">0</strong>
-            </div>
-            <div class="stat-card">
-              <span class="stat-label">Average Runs</span>
-              <strong id="stat-avg-runs" class="stat-value">0.00</strong>
-            </div>
-            <div class="stat-card">
-              <span class="stat-label">Wins</span>
-              <strong id="stat-wins" class="stat-value">0</strong>
-            </div>
-          </div>
-
-          <div class="section-block">
-            <div class="section-head">
-              <h2>Runs of Each Player</h2>
-            </div>
-            <div id="player-runs-wrap" class="table-wrap" hidden>
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th>Matches</th>
-                    <th>Runs</th>
-                    <th>Avg</th>
-                  </tr>
-                </thead>
-                <tbody id="player-runs-body"></tbody>
-              </table>
-            </div>
-            <p id="empty-player-runs" class="empty-state">
-              No player runs recorded yet.
-            </p>
-          </div>
-
-          <div class="section-block">
-            <div class="section-head">
-              <h2>My Matches</h2>
-            </div>
-            <div id="my-matches-wrap" class="table-wrap" hidden>
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Opponent</th>
-                    <th>Runs</th>
-                    <th>Result</th>
-                  </tr>
-                </thead>
-                <tbody id="my-matches-body"></tbody>
-              </table>
-            </div>
-            <p id="empty-my-matches" class="empty-state">
-              You haven't completed any matches yet.
-            </p>
-          </div>
-        </div>
       </section>
 
       <!-- Battle Room / Hand Cricket View (Player & Spectator) -->
@@ -475,9 +666,255 @@
           </div>
         </div>
       </section>
+
+      <!-- Team Fight Room View (Open Lobby + Live Match + Spectator) -->
+      <section id="team-room-view" class="card card-wide game-card" aria-label="Team Fight Room" hidden>
+        <header class="topbar room-header">
+          <div>
+            <div class="room-title-row">
+              <h1>Team Fight</h1>
+              <span id="team-status-pill" class="live-badge">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="team-status-text">Open</span>
+              </span>
+              <span id="team-spectator-pill" class="pill pill-warn" hidden>SPECTATING</span>
+            </div>
+            <p id="team-room-label" class="subtitle">-</p>
+          </div>
+          <button id="team-leave-btn" class="btn-secondary btn-sm" type="button">Leave</button>
+        </header>
+
+        <div id="team-alert" class="alert" role="status" hidden></div>
+
+        <!-- Team Lobby: 8 Slots per Team + Invites + Start Button -->
+        <div id="team-lobby-stage" class="app-scroll" hidden>
+          <p class="captain-note">Slot 1 on each team is the <strong>Captain</strong> (toss, next batter &amp; bowler controls).</p>
+          <div class="team-rosters-grid">
+            <div class="roster-card">
+              <div class="roster-head">
+                <h2 id="roster-name-a">Team A</h2>
+                <span id="roster-count-a" class="pill pill-accent">0/8</span>
+              </div>
+              <ul id="roster-slots-a" class="slot-list"></ul>
+            </div>
+
+            <div class="roster-card">
+              <div class="roster-head">
+                <h2 id="roster-name-b">Team B</h2>
+                <span id="roster-count-b" class="pill pill-warn">0/8</span>
+              </div>
+              <ul id="roster-slots-b" class="slot-list"></ul>
+            </div>
+          </div>
+
+          <div id="team-invite-section" class="section-block" hidden>
+            <div class="section-head">
+              <h2>Invite Players</h2>
+            </div>
+            <ul id="team-invite-users-list" class="user-list"></ul>
+            <p id="empty-team-invite-users" class="empty-state">
+              No other active users online to invite right now.
+            </p>
+          </div>
+
+          <div id="team-start-bar" class="team-start-bar" hidden>
+            <p id="team-start-hint" class="team-start-hint">Need at least 1 player on each team to start.</p>
+            <button id="team-start-btn" class="btn-primary" type="button" disabled>Start Match</button>
+          </div>
+        </div>
+
+        <!-- Team Toss Stage -->
+        <div id="team-toss-stage" class="game-stage" hidden>
+          <div class="coin-stage">
+            <div id="team-coin-disc" class="coin-disc" aria-hidden="true">
+              <span id="team-coin-face">?</span>
+            </div>
+          </div>
+          <h2 id="team-toss-heading" class="stage-title">Coin Toss</h2>
+          <p id="team-toss-message" class="stage-sub">-</p>
+          <div id="team-toss-actions" class="action-group"></div>
+        </div>
+
+        <!-- Team Playing Stage -->
+        <div id="team-play-stage" class="play-stage" hidden>
+          <div class="match-meta-bar">
+            <span id="team-innings-badge" class="pill pill-accent">Innings 1</span>
+            <span id="team-ball-badge" class="pill pill-muted">Ball 1</span>
+            <span id="team-target-badge" class="pill pill-warn" hidden>Target: -</span>
+          </div>
+
+          <div class="scoreboard">
+            <div id="team-score-card-a" class="score-card">
+              <div class="score-top">
+                <span id="team-score-name-a" class="score-name">Team A</span>
+                <span id="team-score-role-a" class="role-badge">BAT</span>
+              </div>
+              <div id="team-score-val-a" class="score-value">0/0</div>
+            </div>
+            <div class="score-vs">VS</div>
+            <div id="team-score-card-b" class="score-card">
+              <div class="score-top">
+                <span id="team-score-name-b" class="score-name">Team B</span>
+                <span id="team-score-role-b" class="role-badge is-bowl">BOWL</span>
+              </div>
+              <div id="team-score-val-b" class="score-value">0/0</div>
+            </div>
+          </div>
+
+          <div id="team-duel-banner" class="duel-banner">-</div>
+
+          <div class="timer-panel">
+            <div class="timer-head">
+              <span id="team-timer-label" class="timer-label">Pick before 3s left</span>
+              <span id="team-timer-value" class="timer-value">10.0s</span>
+            </div>
+            <div class="timer-track">
+              <div id="team-timer-bar" class="timer-bar"></div>
+              <div class="timer-lock-marker"></div>
+            </div>
+          </div>
+
+          <div id="team-reveal-panel" class="reveal-panel" hidden>
+            <div class="reveal-clash">
+              <div class="reveal-pick">
+                <span id="team-reveal-who-bat" class="reveal-who">Batter</span>
+                <span id="team-reveal-num-bat" class="reveal-num">-</span>
+                <span id="team-reveal-tag-bat" class="default-tag" hidden>DEFAULT</span>
+              </div>
+              <div class="reveal-center">
+                <span id="team-reveal-outcome" class="reveal-outcome">-</span>
+              </div>
+              <div class="reveal-pick">
+                <span id="team-reveal-who-bowl" class="reveal-who">Bowler</span>
+                <span id="team-reveal-num-bowl" class="reveal-num">-</span>
+                <span id="team-reveal-tag-bowl" class="default-tag" hidden>DEFAULT</span>
+              </div>
+            </div>
+            <p id="team-reveal-note" class="reveal-note">-</p>
+          </div>
+
+          <div id="team-picker-panel" class="picker-panel">
+            <div class="picker-status-row">
+              <span id="team-batter-status" class="pick-status">Batter: thinking...</span>
+              <span id="team-bowler-status" class="pick-status is-muted">Bowler: thinking...</span>
+            </div>
+            <div id="team-digit-grid" class="digit-grid" role="group" aria-label="Pick 1 to 6">
+              <button class="digit-btn team-digit-btn" type="button" data-num="1">1</button>
+              <button class="digit-btn team-digit-btn" type="button" data-num="2">2</button>
+              <button class="digit-btn team-digit-btn" type="button" data-num="3">3</button>
+              <button class="digit-btn team-digit-btn" type="button" data-num="4">4</button>
+              <button class="digit-btn team-digit-btn" type="button" data-num="5">5</button>
+              <button class="digit-btn team-digit-btn" type="button" data-num="6">6</button>
+            </div>
+          </div>
+
+          <div id="team-history-strip" class="history-strip" hidden></div>
+        </div>
+
+        <!-- Team Finished Stage -->
+        <div id="team-finish-stage" class="game-stage" hidden>
+          <div id="team-finish-badge" class="trophy-badge" aria-hidden="true">W</div>
+          <h2 id="team-finish-title" class="stage-title">Match Over</h2>
+          <p id="team-finish-reason" class="stage-sub">-</p>
+
+          <div class="scoreboard finish-scores">
+            <div class="score-card">
+              <span id="team-final-name-a" class="score-name">Team A</span>
+              <div id="team-final-score-a" class="score-value">0/0</div>
+            </div>
+            <div class="score-vs">VS</div>
+            <div class="score-card">
+              <span id="team-final-name-b" class="score-name">Team B</span>
+              <div id="team-final-score-b" class="score-value">0/0</div>
+            </div>
+          </div>
+
+          <div id="team-final-stats-wrap" class="table-wrap team-final-table" hidden>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  <th>Team</th>
+                  <th>Runs</th>
+                </tr>
+              </thead>
+              <tbody id="team-final-stats-body"></tbody>
+            </table>
+          </div>
+
+          <div class="action-group">
+            <button id="team-done-btn" class="btn-primary btn-lg" type="button">Back to Home</button>
+          </div>
+        </div>
+
+        <!-- Captain Selection & Bowler Confirm Overlay Stage -->
+        <div id="team-captain-stage" class="game-stage" hidden>
+          <div class="captain-badge-lg" aria-hidden="true">C</div>
+          <h2 id="team-captain-title" class="stage-title">Captain Decision</h2>
+          <p id="team-captain-message" class="stage-sub">-</p>
+          <ul id="team-captain-options" class="user-list captain-options-list"></ul>
+          <div id="team-captain-actions" class="action-group"></div>
+        </div>
+      </section>
+
+      <!-- Cricbuzz-Style Scorecard View -->
+      <section id="scorecard-view" class="card card-wide game-card" aria-label="Match Scorecard" hidden>
+        <header class="topbar room-header">
+          <div>
+            <div class="room-title-row">
+              <h1 id="sc-title">Match Scorecard</h1>
+              <span id="sc-type-pill" class="match-tag">1v1</span>
+            </div>
+            <p id="sc-subtitle" class="subtitle">-</p>
+          </div>
+          <button id="sc-back-btn" class="btn-secondary btn-sm" type="button">Back</button>
+        </header>
+
+        <div class="app-scroll">
+          <div id="sc-result-banner" class="cb-result-banner">-</div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>Batting &amp; Bowling</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Player</th>
+                    <th>R</th>
+                    <th>B</th>
+                    <th>W</th>
+                    <th>Econ</th>
+                  </tr>
+                </thead>
+                <tbody id="sc-players-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="sc-overs-section" class="section-block">
+            <div class="section-head">
+              <h2>Over-by-Over</h2>
+            </div>
+            <div id="sc-overs-container" class="cb-overs-list"></div>
+            <p id="sc-no-balls" class="empty-state" hidden>
+              Ball-by-ball details were not recorded for this earlier match.
+            </p>
+          </div>
+
+          <div id="sc-commentary-section" class="section-block" hidden>
+            <div class="section-head">
+              <h2>Ball-by-Ball</h2>
+            </div>
+            <ul id="sc-commentary-list" class="cb-comm-list"></ul>
+          </div>
+        </div>
+      </section>
     </main>
 
     <script src="/config.js"></script>
+    <script src="/teamFight.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

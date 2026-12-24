@@ -6,8 +6,8 @@ A multiplayer **Hand Cricket** web application with zero external npm dependenci
 
 - **Authentication** — Sign up, log in, and log out with `scrypt`-salted password hashing (async) and `HttpOnly` session cookies (`SameSite=Lax`, auto-`Secure` behind HTTPS proxies like ngrok).
 - **Global Navigation (`Home` · `Challenge` · `Records` · `My Stats`)**
-  - **Home** — Lists all live matches (`player1 vs player2`, live score, innings, ball, target) with **Spectate** mode. Participants in a live match are automatically redirected straight into their battle room.
-  - **Challenge** — Shows active players who are **not** currently in a battle room, with **Challenge**, **Cancel**, and incoming **Accept** / **Decline** invite controls (plus an unread invite badge in the nav bar).
+  - **Home** — Lists all live matches (both **`1v1`** and **`TEAM FIGHT`**) with **Spectate** mode. Participants in a live match are automatically redirected straight into their room.
+  - **Challenge** — Switch between **`1v1`** (available players not in any battle room) and **`Team Fight`** (create custom-named 8v8 Team Fight rooms, browse & join open rooms, and invite active users).
   - **Records** — Displays the **Top 3 Players** ranked by average runs per match and the full **Match History** (match number, players, scores, winner).
   - **My Stats** — Displays your **Total Runs**, **Matches Played**, **Average Runs**, **Wins**, a **Runs of Each Player** table, and your personal match log.
 - **Hand Cricket Battle Room**

@@ -54,5 +54,21 @@
     "passwordSalt": "47976e90f608b3ecba3b5953508dea21",
     "passwordHash": "28c68753d020e4cc2fb274f027936f25621c1799d1559981f0ab0ebc3a2c18f23e57e17ae28620970c45794a8ec72fbe6a47d3a45bcd1dd078f42299bc23c48e",
     "createdAt": "2026-12-24T15:22:57.452Z"
+  },
+  {
+    "id": "2ed4e017-b861-4a27-80e8-67e10afab99b",
+    "name": "dootha",
+    "email": "dootha@gmail.com",
+    "passwordSalt": "c36282589b139bc429b7a0e1bc875bf1",
+    "passwordHash": "c5ea17d288b50e6feb81f15c2e41dae774cd81431533a44a1cc3e7808b7e614ae93a9ed50b218fdcdc37b8ae9f36ad0217550a2ce05130147e662818d979e356",
+    "createdAt": "2026-12-24T19:42:18.827Z"
+  },
+  {
+    "id": "2dd329ad-cfb1-48a4-9808-7af1e0c01f2a",
+    "name": "puli",
+    "email": "puli@gmail.com",
+    "passwordSalt": "e4ee4bdd14c64fe387590c1f04f2e75c",
+    "passwordHash": "df235c5866e855b9379173d0b30a2bdddc1e8d8e0766cff4c07b5e35e57b1ede4c689d26ca993675562862f004239793a7ec4be7ad858cb631faaeabb7754de5",
+    "createdAt": "2026-12-24T19:42:56.951Z"
   }
 ]

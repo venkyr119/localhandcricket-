@@ -62,9 +62,14 @@ async function initDb() {
       winner_id TEXT,
       winner_name TEXT,
       win_reason TEXT NOT NULL,
-      completed_at TIMESTAMPTZ NOT NULL
+      completed_at TIMESTAMPTZ NOT NULL,
+      match_type TEXT NOT NULL DEFAULT '1v1',
+      details JSONB
     );
   `);
+
+  await db.query(`ALTER TABLE matches ADD COLUMN IF NOT EXISTS match_type TEXT NOT NULL DEFAULT '1v1';`);
+  await db.query(`ALTER TABLE matches ADD COLUMN IF NOT EXISTS details JSONB;`);
 
   return true;
 }
@@ -81,7 +86,7 @@ async function loadDurableData(now = Date.now()) {
     ),
     db.query("SELECT token_hash, user_id, created_at, expires_at FROM sessions"),
     db.query(
-      "SELECT match_number, room_id, players, winner_id, winner_name, win_reason, completed_at FROM matches ORDER BY match_number ASC"
+      "SELECT match_number, room_id, players, winner_id, winner_name, win_reason, completed_at, match_type, details FROM matches ORDER BY match_number ASC"
     ),
   ]);
 
@@ -106,11 +111,13 @@ async function loadDurableData(now = Date.now()) {
   const matches = matchesRes.rows.map((r) => ({
     matchNumber: Number(r.match_number),
     roomId: r.room_id,
+    matchType: r.match_type || "1v1",
     players: Array.isArray(r.players) ? r.players : [],
     winnerId: r.winner_id || null,
     winnerName: r.winner_name || null,
     winReason: r.win_reason,
     completedAt: new Date(r.completed_at).toISOString(),
+    details: r.details || null,
   }));
 
   return { users, sessions, matches };
@@ -160,8 +167,8 @@ async function insertMatch(match) {
   const db = getPool();
   if (!db) return;
   await db.query(
-    `INSERT INTO matches (match_number, room_id, players, winner_id, winner_name, win_reason, completed_at)
-     VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7)
+    `INSERT INTO matches (match_number, room_id, players, winner_id, winner_name, win_reason, completed_at, match_type, details)
+     VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9::jsonb)
      ON CONFLICT (match_number) DO NOTHING`,
     [
       match.matchNumber,
@@ -171,6 +178,8 @@ async function insertMatch(match) {
       match.winnerName || null,
       match.winReason,
       match.completedAt,
+      match.matchType || "1v1",
+      match.details ? JSON.stringify(match.details) : null,
     ]
   );
 }

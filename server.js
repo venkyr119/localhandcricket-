@@ -4,6 +4,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { promisify } = require("util");
 const db = require("./db");
+const tf = require("./teamFight");
 
 const scryptAsync = promisify(crypto.scrypt);
 
@@ -57,6 +58,7 @@ const USERS_FILE = path.join(DATA_DIR, "users.json");
 const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
 const CHALLENGES_FILE = path.join(DATA_DIR, "challenges.json");
 const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
+const TEAM_ROOMS_FILE = path.join(DATA_DIR, "team_rooms.json");
 const MATCHES_FILE = path.join(DATA_DIR, "matches.json");
 
 const SESSION_COOKIE = "sid";
@@ -74,6 +76,11 @@ const PICK_WINDOW_MS = Math.min(
 const REVEAL_EARLY_MS = Math.max(500, Number(process.env.REVEAL_EARLY_MS) || 2500); // Brief reveal pause when both players pick early
 const MAX_CONSECUTIVE_DEFAULTS = 3; // 3 default picks in a row forfeits the match
 const MAX_BALL_HISTORY = 30;
+const GAME_TIMING = {
+  roundDurationMs: ROUND_DURATION_MS,
+  pickWindowMs: PICK_WINDOW_MS,
+  revealEarlyMs: REVEAL_EARLY_MS,
+};
 
 // In-memory store tuning for 100+ users & 50+ concurrent live battle rooms
 const FLUSH_DEBOUNCE_MS = 300;
@@ -98,6 +105,7 @@ const store = {
   sessions: {},
   challenges: [],
   rooms: [],
+  teamRooms: [],
   matches: [],
   loaded: false,
 };
@@ -106,6 +114,7 @@ const storeFiles = {
   sessions: SESSIONS_FILE,
   challenges: CHALLENGES_FILE,
   rooms: ROOMS_FILE,
+  teamRooms: TEAM_ROOMS_FILE,
   matches: MATCHES_FILE,
 };
 const flushTimers = new Map();
@@ -176,6 +185,7 @@ function initStore() {
   const loadedSessions = readJsonFile(SESSIONS_FILE, {});
   const loadedChallenges = readJsonFile(CHALLENGES_FILE, []);
   const loadedRooms = readJsonFile(ROOMS_FILE, []);
+  const loadedTeamRooms = readJsonFile(TEAM_ROOMS_FILE, []);
   const loadedMatches = readJsonFile(MATCHES_FILE, []);
 
   store.users = Array.isArray(loadedUsers) ? loadedUsers : [];
@@ -185,6 +195,7 @@ function initStore() {
       : {};
   store.challenges = Array.isArray(loadedChallenges) ? loadedChallenges : [];
   store.rooms = Array.isArray(loadedRooms) ? loadedRooms : [];
+  store.teamRooms = Array.isArray(loadedTeamRooms) ? loadedTeamRooms : [];
   store.matches = Array.isArray(loadedMatches) ? loadedMatches : [];
   store.loaded = true;
 }
@@ -295,6 +306,17 @@ function pruneStore(now = Date.now()) {
     store.rooms = nextRooms;
     scheduleFlush("rooms");
   }
+
+  // Keep all open/playing team rooms; prune old finished/closed ones
+  const nextTeamRooms = store.teamRooms.filter((r) => {
+    if (r.status === "open" || r.status === "playing") return true;
+    const endedMs = Date.parse(r.closedAt || r.createdAt || "");
+    return Number.isFinite(endedMs) && now - endedMs <= CLOSED_ROOM_TTL_MS;
+  });
+  if (nextTeamRooms.length !== store.teamRooms.length) {
+    store.teamRooms = nextTeamRooms;
+    scheduleFlush("teamRooms");
+  }
 }
 
 function readUsers() {
@@ -343,6 +365,36 @@ function saveRooms(rooms) {
   store.rooms = rooms;
   scheduleFlush("rooms");
   scheduleLobbyBroadcast();
+}
+
+function readTeamRooms() {
+  ensureStoreLoaded();
+  return store.teamRooms;
+}
+
+function saveTeamRooms(teamRooms) {
+  store.teamRooms = teamRooms;
+  scheduleFlush("teamRooms");
+  scheduleLobbyBroadcast();
+}
+
+function getActiveTeamRoomForUser(userId, teamRooms = readTeamRooms()) {
+  return (
+    teamRooms.find(
+      (r) => (r.status === "open" || r.status === "playing") && Boolean(tf.findUserSlot(r, userId))
+    ) || null
+  );
+}
+
+function broadcastTeamRoomUpdate(room, now = Date.now()) {
+  if (!room || sseClients.size === 0) return;
+  for (const client of sseClients.values()) {
+    if (client.teamRoomId === room.id) {
+      writeSseEvent(client, "team_room", {
+        room: tf.sanitizeTeamRoom(room, client.userId, now, GAME_TIMING),
+      });
+    }
+  }
 }
 
 function writeSseEvent(client, eventName, payload) {
@@ -414,19 +466,32 @@ function recordFinishedMatch(room) {
     ? Math.max(...matches.map((m) => Number(m.matchNumber) || 0)) + 1
     : 1;
   const winnerPlayer = room.players.find((p) => p.id === game.winnerId) || null;
+  const playerStats = game.playerStats || {};
 
   const record = {
     matchNumber: nextMatchNumber,
     roomId: room.id,
-    players: room.players.map((p) => ({
-      id: p.id,
-      name: p.name,
-      runs: Number((game.scores && game.scores[p.id]) || 0),
-    })),
+    matchType: "1v1",
+    players: room.players.map((p) => {
+      const s = playerStats[p.id] || {};
+      return {
+        id: p.id,
+        name: p.name,
+        runs: Number((game.scores && game.scores[p.id]) || 0),
+        ballsFaced: Number(s.ballsFaced || 0),
+        out: Boolean(s.out),
+        ballsBowled: Number(s.ballsBowled || 0),
+        runsConceded: Number(s.runsConceded || 0),
+        wickets: Number(s.wickets || 0),
+      };
+    }),
     winnerId: winnerPlayer ? winnerPlayer.id : null,
     winnerName: winnerPlayer ? winnerPlayer.name : null,
     winReason: game.winReason || "Match completed.",
     completedAt: new Date().toISOString(),
+    details: {
+      ballLog: Array.isArray(game.ballLog) ? game.ballLog : [],
+    },
   };
 
   matches.push(record);
@@ -441,10 +506,108 @@ function recordFinishedMatch(room) {
   broadcastRecordsUpdate();
 }
 
-function buildPlayerStatsList(matches) {
+function recordFinishedTeamMatch(room) {
+  const game = room && room.game;
+  if (!game || room.status !== "finished" || game.phase !== "finished" || game.recorded) return;
+
+  const matches = readMatches();
+  const nextMatchNumber = matches.length
+    ? Math.max(...matches.map((m) => Number(m.matchNumber) || 0)) + 1
+    : 1;
+  const [teamA, teamB] = room.teams;
+  const statsMap = game.playerStats || {};
+  const allStats = Object.values(statsMap);
+
+  const record = {
+    matchNumber: nextMatchNumber,
+    roomId: room.id,
+    matchType: "team",
+    players: allStats.map((s) => ({
+      id: s.id,
+      name: s.name,
+      teamId: s.teamId,
+      teamName: s.teamId === "teamA" ? teamA.name : teamB.name,
+      isCaptain: Boolean(s.isCaptain),
+      runs: Number(s.runs || 0),
+      ballsFaced: Number(s.ballsFaced || 0),
+      out: Boolean(s.out),
+      ballsBowled: Number(s.ballsBowled || 0),
+      runsConceded: Number(s.runsConceded || 0),
+      wickets: Number(s.wickets || 0),
+    })),
+    winnerId: game.winnerTeamId || null,
+    winnerName: game.winnerTeamName || null,
+    winReason: game.winReason || "Team match completed.",
+    completedAt: new Date().toISOString(),
+    details: {
+      teams: [
+        {
+          id: teamA.id,
+          name: teamA.name,
+          score: Number(teamA.score || 0),
+          wickets: Number(teamA.wickets || 0),
+          captainId: game.captainIds ? game.captainIds.teamA : null,
+          captainName: teamA.captainName || null,
+        },
+        {
+          id: teamB.id,
+          name: teamB.name,
+          score: Number(teamB.score || 0),
+          wickets: Number(teamB.wickets || 0),
+          captainId: game.captainIds ? game.captainIds.teamB : null,
+          captainName: teamB.captainName || null,
+        },
+      ],
+      captainIds: game.captainIds || {},
+      ballLog: Array.isArray(game.ballLog) ? game.ballLog : [],
+    },
+  };
+
+  matches.push(record);
+  saveMatches(matches);
+  invalidateStatsCache();
+  game.recorded = true;
+  if (db.isEnabled()) {
+    db.insertMatch(record).catch((err) =>
+      console.error("Failed to insert team match into Postgres:", err.message)
+    );
+  }
+  broadcastRecordsUpdate();
+}
+
+function calcEconomy(runsConceded, ballsBowled) {
+  if (!ballsBowled || ballsBowled <= 0) return 0;
+  return Number(((runsConceded / ballsBowled) * 6).toFixed(2));
+}
+
+function buildOversSummary(ballLog) {
+  const inningsMap = new Map();
+  for (const ball of Array.isArray(ballLog) ? ballLog : []) {
+    const inn = Number(ball.innings) || 1;
+    if (!inningsMap.has(inn)) inningsMap.set(inn, new Map());
+    const oversMap = inningsMap.get(inn);
+    const overNum = Number(ball.over) || 0;
+    if (!oversMap.has(overNum)) oversMap.set(overNum, { overNumber: overNum + 1, runs: 0, wickets: 0, balls: [] });
+    const over = oversMap.get(overNum);
+    over.runs += Number(ball.runs) || 0;
+    if (ball.outcome === "OUT") over.wickets += 1;
+    over.balls.push(ball);
+  }
+
+  return Array.from(inningsMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([innings, oversMap]) => ({
+      innings,
+      overs: Array.from(oversMap.values()).sort((a, b) => a.overNumber - b.overNumber),
+    }));
+}
+
+function buildPlayerStatsList(matches, filterType = null) {
   const statsById = new Map();
 
   for (const match of matches) {
+    const type = match.matchType || "1v1";
+    if (filterType && type !== filterType) continue;
     if (!Array.isArray(match.players)) continue;
     for (const p of match.players) {
       let entry = statsById.get(p.id);
@@ -454,15 +617,28 @@ function buildPlayerStatsList(matches) {
           playerName: p.name,
           matchesPlayed: 0,
           totalRuns: 0,
+          ballsFaced: 0,
+          ballsBowled: 0,
+          runsConceded: 0,
+          wickets: 0,
           wins: 0,
           avgRuns: 0,
+          economy: 0,
         };
         statsById.set(p.id, entry);
       }
       entry.playerName = p.name || entry.playerName;
       entry.matchesPlayed += 1;
       entry.totalRuns += Number(p.runs) || 0;
-      if (match.winnerId && match.winnerId === p.id) {
+      entry.ballsFaced += Number(p.ballsFaced) || 0;
+      entry.ballsBowled += Number(p.ballsBowled) || 0;
+      entry.runsConceded += Number(p.runsConceded) || 0;
+      entry.wickets += Number(p.wickets) || 0;
+      if (type === "team") {
+        if (match.winnerId && p.teamId && match.winnerId === p.teamId) {
+          entry.wins += 1;
+        }
+      } else if (match.winnerId && match.winnerId === p.id) {
         entry.wins += 1;
       }
     }
@@ -472,11 +648,64 @@ function buildPlayerStatsList(matches) {
     .map((entry) => ({
       ...entry,
       avgRuns: entry.matchesPlayed > 0 ? Number((entry.totalRuns / entry.matchesPlayed).toFixed(2)) : 0,
+      economy: calcEconomy(entry.runsConceded, entry.ballsBowled),
     }))
     .sort((a, b) => {
       if (b.avgRuns !== a.avgRuns) return b.avgRuns - a.avgRuns;
       if (b.totalRuns !== a.totalRuns) return b.totalRuns - a.totalRuns;
       return b.wins - a.wins;
+    });
+}
+
+function buildCaptainStatsList(matches) {
+  const capById = new Map();
+
+  for (const match of matches) {
+    if ((match.matchType || "1v1") !== "team") continue;
+    if (!Array.isArray(match.players)) continue;
+    for (const p of match.players) {
+      if (!p.isCaptain) continue;
+      let entry = capById.get(p.id);
+      if (!entry) {
+        entry = {
+          playerId: p.id,
+          playerName: p.name,
+          matchesCaptained: 0,
+          wins: 0,
+          totalRuns: 0,
+          ballsBowled: 0,
+          runsConceded: 0,
+          wickets: 0,
+          avgRuns: 0,
+          economy: 0,
+        };
+        capById.set(p.id, entry);
+      }
+      entry.playerName = p.name || entry.playerName;
+      entry.matchesCaptained += 1;
+      entry.totalRuns += Number(p.runs) || 0;
+      entry.ballsBowled += Number(p.ballsBowled) || 0;
+      entry.runsConceded += Number(p.runsConceded) || 0;
+      entry.wickets += Number(p.wickets) || 0;
+      if (match.winnerId && p.teamId && match.winnerId === p.teamId) {
+        entry.wins += 1;
+      }
+    }
+  }
+
+  return Array.from(capById.values())
+    .map((entry) => ({
+      ...entry,
+      avgRuns:
+        entry.matchesCaptained > 0
+          ? Number((entry.totalRuns / entry.matchesCaptained).toFixed(2))
+          : 0,
+      economy: calcEconomy(entry.runsConceded, entry.ballsBowled),
+    }))
+    .sort((a, b) => {
+      if (b.totalRuns !== a.totalRuns) return b.totalRuns - a.totalRuns;
+      if (b.avgRuns !== a.avgRuns) return b.avgRuns - a.avgRuns;
+      return a.economy - b.economy;
     });
 }
 
@@ -532,9 +761,14 @@ function createInitialGame(players) {
     readyPlayerIds: [],
     rematchPlayerIds: [],
     innings: 1,
+    inningsBalls: 0,
     batterId: null,
     bowlerId: null,
     scores: { [p0]: 0, [p1]: 0 },
+    playerStats: {
+      [p0]: { runs: 0, ballsFaced: 0, out: false, ballsBowled: 0, runsConceded: 0, wickets: 0 },
+      [p1]: { runs: 0, ballsFaced: 0, out: false, ballsBowled: 0, runsConceded: 0, wickets: 0 },
+    },
     target: null,
     round: 0,
     roundPhase: "picking", // picking | reveal
@@ -546,6 +780,7 @@ function createInitialGame(players) {
     consecutiveDefaults: { [p0]: 0, [p1]: 0 },
     lastRoundResult: null,
     ballHistory: [],
+    ballLog: [],
     winnerId: null,
     winReason: null,
   };
@@ -595,6 +830,20 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
   const bowlerPick = picks[bowler.id];
 
   // Check 3 consecutive default picks forfeit rule first
+  if (!game.playerStats) {
+    game.playerStats = {
+      [p0.id]: { runs: game.scores[p0.id] || 0, ballsFaced: 0, out: false, ballsBowled: 0, runsConceded: 0, wickets: 0 },
+      [p1.id]: { runs: game.scores[p1.id] || 0, ballsFaced: 0, out: false, ballsBowled: 0, runsConceded: 0, wickets: 0 },
+    };
+  }
+  if (!Array.isArray(game.ballLog)) game.ballLog = [];
+  if (typeof game.inningsBalls !== "number") game.inningsBalls = 0;
+
+  const inningsBefore = game.innings;
+  const ballNumberInInnings = game.inningsBalls + 1;
+  const overIndex = Math.floor((ballNumberInInnings - 1) / 6);
+  const ballInOver = ((ballNumberInInnings - 1) % 6) + 1;
+
   if (p0Streak >= MAX_CONSECUTIVE_DEFAULTS || p1Streak >= MAX_CONSECUTIVE_DEFAULTS) {
     let winnerId = null;
     let winReason = "";
@@ -612,7 +861,7 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
 
     const result = {
       round: game.round,
-      innings: game.innings,
+      innings: inningsBefore,
       batterId: batter.id,
       batterName: batter.name,
       bowlerId: bowler.id,
@@ -629,6 +878,22 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
     if (game.ballHistory.length > MAX_BALL_HISTORY) {
       game.ballHistory = game.ballHistory.slice(-MAX_BALL_HISTORY);
     }
+    game.ballLog.push({
+      innings: inningsBefore,
+      ballNumber: ballNumberInInnings,
+      over: overIndex,
+      ballInOver,
+      batterId: batter.id,
+      batterName: batter.name,
+      bowlerId: bowler.id,
+      bowlerName: bowler.name,
+      batterPick: batterPick.number,
+      bowlerPick: bowlerPick.number,
+      batterDefault: batterPick.isDefault,
+      bowlerDefault: bowlerPick.isDefault,
+      outcome: "FORFEIT",
+      runs: 0,
+    });
 
     game.phase = "finished";
     game.winnerId = winnerId;
@@ -638,6 +903,12 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
     return;
   }
 
+  game.inningsBalls += 1;
+  const batterStat = game.playerStats[batter.id];
+  const bowlerStat = game.playerStats[bowler.id];
+  if (batterStat) batterStat.ballsFaced += 1;
+  if (bowlerStat) bowlerStat.ballsBowled += 1;
+
   let outcome = "RUNS";
   let runsScored = 0;
   let note = "";
@@ -645,10 +916,13 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
 
   if (batterPick.number === bowlerPick.number) {
     outcome = "OUT";
+    if (batterStat) batterStat.out = true;
+    if (bowlerStat) bowlerStat.wickets += 1;
     if (game.innings === 1) {
       game.target = game.scores[batter.id] + 1;
       note = `OUT! ${batter.name} scored ${game.scores[batter.id]}. ${bowler.name} needs ${game.target} to win!`;
       game.innings = 2;
+      game.inningsBalls = 0;
       game.batterId = bowler.id;
       game.bowlerId = batter.id;
     } else {
@@ -672,6 +946,8 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
     outcome = "RUNS";
     runsScored = batterPick.number;
     game.scores[batter.id] += runsScored;
+    if (batterStat) batterStat.runs += runsScored;
+    if (bowlerStat) bowlerStat.runsConceded += runsScored;
     note = `${batter.name} scored ${runsScored} run${runsScored === 1 ? "" : "s"}!`;
 
     if (game.innings === 2 && game.scores[batter.id] >= game.target) {
@@ -684,7 +960,10 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
 
   const result = {
     round: game.round,
-    innings: outcome === "OUT" && !matchEnded ? 1 : game.innings,
+    innings: inningsBefore,
+    ballNumber: ballNumberInInnings,
+    over: overIndex,
+    ballInOver,
     batterId: batter.id,
     batterName: batter.name,
     bowlerId: bowler.id,
@@ -701,6 +980,22 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
   if (game.ballHistory.length > MAX_BALL_HISTORY) {
     game.ballHistory = game.ballHistory.slice(-MAX_BALL_HISTORY);
   }
+  game.ballLog.push({
+    innings: inningsBefore,
+    ballNumber: ballNumberInInnings,
+    over: overIndex,
+    ballInOver,
+    batterId: batter.id,
+    batterName: batter.name,
+    bowlerId: bowler.id,
+    bowlerName: bowler.name,
+    batterPick: batterPick.number,
+    bowlerPick: bowlerPick.number,
+    batterDefault: batterPick.isDefault,
+    bowlerDefault: bowlerPick.isDefault,
+    outcome,
+    runs: runsScored,
+  });
 
   if (matchEnded) {
     game.phase = "finished";
@@ -1139,6 +1434,15 @@ async function handleApiRequest(req, res, pathname) {
     const auth = getAuthenticatedUser(req);
     if (auth) {
       closeActiveRoomsForUser(auth.user);
+      const teamRooms = readTeamRooms();
+      let teamChanged = false;
+      for (const tr of teamRooms) {
+        if ((tr.status === "open" || tr.status === "playing") && tf.leaveTeamRoom(tr, auth.user)) {
+          teamChanged = true;
+          broadcastTeamRoomUpdate(tr);
+        }
+      }
+      if (teamChanged) saveTeamRooms(teamRooms);
       cancelPendingChallengesForUser(auth.user.id);
       removePresence(auth.user.id);
     }
@@ -1171,6 +1475,7 @@ async function handleApiRequest(req, res, pathname) {
   if (req.method === "GET" && pathname === "/api/events") {
     const requestUrl = new URL(req.url, `http://${req.headers.host || DEFAULT_HOST_HEADER}`);
     const roomIdParam = (requestUrl.searchParams.get("roomId") || "").trim() || null;
+    const teamRoomIdParam = (requestUrl.searchParams.get("teamRoomId") || "").trim() || null;
 
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -1181,7 +1486,13 @@ async function handleApiRequest(req, res, pathname) {
     if (typeof res.flushHeaders === "function") res.flushHeaders();
 
     const clientId = nextSseClientId++;
-    const client = { id: clientId, res, userId: currentUser.id, roomId: roomIdParam };
+    const client = {
+      id: clientId,
+      res,
+      userId: currentUser.id,
+      roomId: roomIdParam,
+      teamRoomId: teamRoomIdParam,
+    };
     sseClients.set(clientId, client);
     writeSseEvent(client, "connected", { ts: Date.now() });
 
@@ -1195,6 +1506,20 @@ async function handleApiRequest(req, res, pathname) {
           broadcastRoomUpdate(room, now);
         } else {
           writeSseEvent(client, "room", { room: sanitizeRoomForUser(room, currentUser.id, now) });
+        }
+      }
+    } else if (teamRoomIdParam) {
+      const teamRooms = readTeamRooms();
+      const tr = teamRooms.find((r) => r.id === teamRoomIdParam);
+      if (tr) {
+        const now = Date.now();
+        if (tf.advanceTeamGameState(tr, now, GAME_TIMING)) {
+          saveTeamRooms(teamRooms);
+          broadcastTeamRoomUpdate(tr, now);
+        } else {
+          writeSseEvent(client, "team_room", {
+            room: tf.sanitizeTeamRoom(tr, currentUser.id, now, GAME_TIMING),
+          });
         }
       }
     } else {
@@ -1221,6 +1546,23 @@ async function handleApiRequest(req, res, pathname) {
           activePlayerIds.add(p.id);
         }
       }
+    }
+
+    const teamRooms = readTeamRooms();
+    let teamRoomsChanged = false;
+    for (const tr of teamRooms) {
+      if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, GAME_TIMING)) {
+        teamRoomsChanged = true;
+        if (tr.status === "finished") recordFinishedTeamMatch(tr);
+      }
+      if (tr.status === "open" || tr.status === "playing") {
+        for (const p of tf.getAllRoomPlayers(tr)) {
+          activePlayerIds.add(p.id);
+        }
+      }
+    }
+    if (teamRoomsChanged) {
+      saveTeamRooms(teamRooms);
     }
 
     const activeUsers = users
@@ -1273,54 +1615,139 @@ async function handleApiRequest(req, res, pathname) {
         };
       });
 
+    const rawActiveTeamRoom = getActiveTeamRoomForUser(currentUser.id, teamRooms);
+    const activeTeamRoom = rawActiveTeamRoom
+      ? tf.sanitizeTeamRoom(rawActiveTeamRoom, currentUser.id, now, GAME_TIMING)
+      : null;
+
+    const openTeamRooms = teamRooms
+      .filter((tr) => tr.status === "open")
+      .map((tr) => tf.summarizeTeamRoomForLobby(tr));
+
+    const liveTeamMatches = teamRooms
+      .filter((tr) => tr.status === "playing")
+      .map((tr) => tf.summarizeTeamRoomForLobby(tr));
+
+    const teamInvites = teamRooms
+      .filter(
+        (tr) =>
+          tr.status === "open" &&
+          Array.isArray(tr.invitedUserIds) &&
+          tr.invitedUserIds.includes(currentUser.id)
+      )
+      .map((tr) => tf.summarizeTeamRoomForLobby(tr));
+
     return sendJson(res, 200, {
       activeUsers,
       incomingChallenges,
       outgoingChallenges,
       liveMatches,
       activeRoom,
+      openTeamRooms,
+      liveTeamMatches,
+      teamInvites,
+      activeTeamRoom,
     });
   }
 
   if (req.method === "GET" && pathname === "/api/records") {
     const matches = readMatches();
-    const rankings = getCachedRankings();
-    const topPlayers = rankings.slice(0, 3);
-    const history = [...matches].sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+    const oneVOneMatches = matches
+      .filter((m) => (m.matchType || "1v1") === "1v1")
+      .map((m) => ({ ...m, matchType: "1v1" }))
+      .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+    const teamMatches = matches
+      .filter((m) => m.matchType === "team")
+      .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+
+    const rankings1v1 = buildPlayerStatsList(matches, "1v1");
+    const topPlayers = rankings1v1.slice(0, 3);
+    const captainStats = buildCaptainStatsList(matches);
 
     return sendJson(res, 200, {
       topPlayers,
-      rankings,
-      matches: history,
+      rankings: rankings1v1,
+      matches: oneVOneMatches,
+      teamMatches,
+      captainStats,
+    });
+  }
+
+  const matchDetailMatch = pathname.match(/^\/api\/matches\/(\d+)$/);
+  if (req.method === "GET" && matchDetailMatch) {
+    const matchNumber = Number(matchDetailMatch[1]);
+    const match = readMatches().find((m) => Number(m.matchNumber) === matchNumber);
+    if (!match) {
+      return sendJson(res, 404, { error: "Match record not found." });
+    }
+    const ballLog = (match.details && Array.isArray(match.details.ballLog)) ? match.details.ballLog : [];
+    const inningsOvers = buildOversSummary(ballLog);
+    const enrichedPlayers = (match.players || []).map((p) => ({
+      ...p,
+      economy: calcEconomy(Number(p.runsConceded || 0), Number(p.ballsBowled || 0)),
+    }));
+    return sendJson(res, 200, {
+      match: {
+        ...match,
+        matchType: match.matchType || "1v1",
+        players: enrichedPlayers,
+        inningsOvers,
+        ballLog,
+      },
     });
   }
 
   if (req.method === "GET" && pathname === "/api/mystats") {
     const matches = readMatches();
     const playerRuns = getCachedRankings();
+    const captainStats = buildCaptainStatsList(matches);
+    const myCaptainStats = captainStats.find((c) => c.playerId === currentUser.id) || null;
     const mySummary = playerRuns.find((entry) => entry.playerId === currentUser.id) || {
       playerId: currentUser.id,
       playerName: currentUser.name,
       matchesPlayed: 0,
       totalRuns: 0,
+      ballsFaced: 0,
+      ballsBowled: 0,
+      runsConceded: 0,
+      wickets: 0,
       wins: 0,
       avgRuns: 0,
+      economy: 0,
     };
 
     const myMatches = matches
       .filter((m) => Array.isArray(m.players) && m.players.some((p) => p.id === currentUser.id))
       .map((m) => {
+        const type = m.matchType || "1v1";
         const me = m.players.find((p) => p.id === currentUser.id);
-        const opp = m.players.find((p) => p.id !== currentUser.id) || { name: "Opponent", runs: 0 };
+        let opponentName = "Opponent";
+        let opponentRuns = 0;
         let result = "Tie";
-        if (m.winnerId) {
-          result = m.winnerId === currentUser.id ? "Won" : "Lost";
+
+        if (type === "team") {
+          const teams = (m.details && m.details.teams) || [];
+          const oppTeam = teams.find((t) => t.id !== me.teamId);
+          opponentName = oppTeam ? oppTeam.name : "Opponent Team";
+          opponentRuns = oppTeam ? Number(oppTeam.score || 0) : 0;
+          if (m.winnerId) {
+            result = m.winnerId === me.teamId ? "Won" : "Lost";
+          }
+        } else {
+          const opp = m.players.find((p) => p.id !== currentUser.id) || { name: "Opponent", runs: 0 };
+          opponentName = opp.name;
+          opponentRuns = Number(opp.runs) || 0;
+          if (m.winnerId) {
+            result = m.winnerId === currentUser.id ? "Won" : "Lost";
+          }
         }
+
         return {
           matchNumber: m.matchNumber,
-          opponentName: opp.name,
+          matchType: type,
+          opponentName,
           myRuns: Number(me.runs) || 0,
-          opponentRuns: Number(opp.runs) || 0,
+          opponentRuns,
           result,
           completedAt: m.completedAt,
         };
@@ -1329,6 +1756,8 @@ async function handleApiRequest(req, res, pathname) {
 
     return sendJson(res, 200, {
       ...mySummary,
+      myCaptainStats,
+      captainStats,
       playerRuns,
       myMatches,
     });
@@ -1731,6 +2160,184 @@ async function handleApiRequest(req, res, pathname) {
     });
   }
 
+  // Team Fight endpoints
+  if (req.method === "POST" && pathname === "/api/team-rooms") {
+    const body = await readJsonBody(req);
+    const rooms = readRooms();
+    const teamRooms = readTeamRooms();
+    if (getActiveRoomForUser(currentUser.id, rooms) || getActiveTeamRoomForUser(currentUser.id, teamRooms)) {
+      return sendJson(res, 409, { error: "Leave your current room before creating a Team Fight room." });
+    }
+    const newRoom = tf.createTeamRoom({
+      creator: currentUser,
+      teamAName: body.teamAName,
+      teamBName: body.teamBName,
+    });
+    teamRooms.push(newRoom);
+    saveTeamRooms(teamRooms);
+    const now = Date.now();
+    return sendJson(res, 201, {
+      room: tf.sanitizeTeamRoom(newRoom, currentUser.id, now, GAME_TIMING),
+    });
+  }
+
+  const teamRoomMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)$/);
+  if (req.method === "GET" && teamRoomMatch) {
+    const roomId = decodeURIComponent(teamRoomMatch[1]);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    const now = Date.now();
+    if (tf.advanceTeamGameState(room, now, GAME_TIMING)) {
+      if (room.status === "finished") recordFinishedTeamMatch(room);
+      saveTeamRooms(teamRooms);
+    }
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+    });
+  }
+
+  const teamRoomJoinMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/join$/);
+  if (req.method === "POST" && teamRoomJoinMatch) {
+    const roomId = decodeURIComponent(teamRoomJoinMatch[1]);
+    const body = await readJsonBody(req);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    if (getActiveRoomForUser(currentUser.id, readRooms())) {
+      return sendJson(res, 409, { error: "You are already in a 1v1 battle room." });
+    }
+    const otherActiveTeam = teamRooms.find(
+      (r) => r.id !== roomId && (r.status === "open" || r.status === "playing") && Boolean(tf.findUserSlot(r, currentUser.id))
+    );
+    if (otherActiveTeam) {
+      return sendJson(res, 409, { error: "Leave your other Team Fight room first." });
+    }
+    tf.joinSlot(room, currentUser, body.teamId, body.slotIndex);
+    saveTeamRooms(teamRooms);
+    const now = Date.now();
+    broadcastTeamRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+    });
+  }
+
+  const teamRoomInviteMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/invite$/);
+  if (req.method === "POST" && teamRoomInviteMatch) {
+    const roomId = decodeURIComponent(teamRoomInviteMatch[1]);
+    const body = await readJsonBody(req);
+    const toUserId = typeof body.toUserId === "string" ? body.toUserId.trim() : "";
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    if (room.creatorId !== currentUser.id) {
+      return sendJson(res, 403, { error: "Only the room creator can invite players." });
+    }
+    if (room.status !== "open") {
+      return sendJson(res, 409, { error: "Invites are only allowed before the match starts." });
+    }
+    if (!toUserId || toUserId === currentUser.id) {
+      return sendJson(res, 400, { error: "Choose another player to invite." });
+    }
+    const targetUser = readUsers().find((u) => u.id === toUserId);
+    if (!targetUser) {
+      return sendJson(res, 404, { error: "User not found." });
+    }
+    if (tf.findUserSlot(room, toUserId)) {
+      return sendJson(res, 409, { error: `${targetUser.name} is already in this room.` });
+    }
+    if (!Array.isArray(room.invitedUserIds)) room.invitedUserIds = [];
+    if (!room.invitedUserIds.includes(toUserId)) {
+      room.invitedUserIds.push(toUserId);
+      saveTeamRooms(teamRooms);
+      broadcastTeamRoomUpdate(room);
+    }
+    return sendJson(res, 200, {
+      message: `Invited ${targetUser.name} to ${room.teams[0].name} vs ${room.teams[1].name}.`,
+      room: tf.sanitizeTeamRoom(room, currentUser.id, Date.now(), GAME_TIMING),
+    });
+  }
+
+  const teamRoomDismissMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/dismiss-invite$/);
+  if (req.method === "POST" && teamRoomDismissMatch) {
+    const roomId = decodeURIComponent(teamRoomDismissMatch[1]);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (room && Array.isArray(room.invitedUserIds)) {
+      room.invitedUserIds = room.invitedUserIds.filter((id) => id !== currentUser.id);
+      saveTeamRooms(teamRooms);
+    }
+    return sendJson(res, 200, { message: "Invite dismissed." });
+  }
+
+  const teamRoomStartMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/start$/);
+  if (req.method === "POST" && teamRoomStartMatch) {
+    const roomId = decodeURIComponent(teamRoomStartMatch[1]);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    tf.startTeamMatch(room, currentUser);
+    saveTeamRooms(teamRooms);
+    const now = Date.now();
+    broadcastTeamRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+    });
+  }
+
+  const teamRoomLeaveMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/leave$/);
+  if (req.method === "POST" && teamRoomLeaveMatch) {
+    const roomId = decodeURIComponent(teamRoomLeaveMatch[1]);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    if (!tf.findUserSlot(room, currentUser.id)) {
+      return sendJson(res, 403, { error: "You are not a member of this Team Fight room." });
+    }
+    tf.leaveTeamRoom(room, currentUser);
+    saveTeamRooms(teamRooms);
+    const now = Date.now();
+    broadcastTeamRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+    });
+  }
+
+  const teamGameActionMatch = pathname.match(
+    /^\/api\/team-rooms\/([^/]+)\/game\/(flip|call|choose|pick|select-batter|select-bowler|respond-bowler)$/
+  );
+  if (req.method === "POST" && teamGameActionMatch) {
+    const roomId = decodeURIComponent(teamGameActionMatch[1]);
+    const action = teamGameActionMatch[2];
+    const body = action === "flip" ? {} : await readJsonBody(req);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    if (!tf.findUserSlot(room, currentUser.id)) {
+      return sendJson(res, 403, { error: "Spectators cannot perform match actions." });
+    }
+    const now = Date.now();
+    tf.handleTeamGameAction(room, currentUser, action, body, now, GAME_TIMING);
+    if (room.status === "finished") recordFinishedTeamMatch(room);
+    saveTeamRooms(teamRooms);
+    broadcastTeamRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+    });
+  }
+
   return sendJson(res, 404, { error: "API route not found." });
 }
 
@@ -1778,6 +2385,19 @@ function runGameTick() {
   }
   if (anyChanged) {
     saveRooms(rooms);
+  }
+
+  const teamRooms = readTeamRooms();
+  let anyTeamChanged = false;
+  for (const tr of teamRooms) {
+    if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, GAME_TIMING)) {
+      if (tr.status === "finished") recordFinishedTeamMatch(tr);
+      anyTeamChanged = true;
+      broadcastTeamRoomUpdate(tr, now);
+    }
+  }
+  if (anyTeamChanged) {
+    saveTeamRooms(teamRooms);
   }
 }
 
@@ -1880,8 +2500,10 @@ async function startApp() {
     store.matches = durable.matches;
     const loadedChallenges = readJsonFile(CHALLENGES_FILE, []);
     const loadedRooms = readJsonFile(ROOMS_FILE, []);
+    const loadedTeamRooms = readJsonFile(TEAM_ROOMS_FILE, []);
     store.challenges = Array.isArray(loadedChallenges) ? loadedChallenges : [];
     store.rooms = Array.isArray(loadedRooms) ? loadedRooms : [];
+    store.teamRooms = Array.isArray(loadedTeamRooms) ? loadedTeamRooms : [];
     store.loaded = true;
     invalidateStatsCache();
     console.log(

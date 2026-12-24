@@ -42,24 +42,54 @@ const activeUsersList = document.getElementById("active-users-list");
 const emptyUsers = document.getElementById("empty-users");
 
 // Records
+const recordsTab1v1 = document.getElementById("records-tab-1v1");
+const recordsTabTeam = document.getElementById("records-tab-team");
+const recordsPanel1v1 = document.getElementById("records-panel-1v1");
+const recordsPanelTeam = document.getElementById("records-panel-team");
 const topPlayersGrid = document.getElementById("top-players-grid");
 const emptyTopPlayers = document.getElementById("empty-top-players");
 const historyCount = document.getElementById("history-count");
 const historyTableWrap = document.getElementById("history-table-wrap");
 const recordsHistoryBody = document.getElementById("records-history-body");
 const emptyRecordsHistory = document.getElementById("empty-records-history");
+const captainStatsWrap = document.getElementById("captain-stats-wrap");
+const captainStatsBody = document.getElementById("captain-stats-body");
+const emptyCaptainStats = document.getElementById("empty-captain-stats");
+const teamHistoryCount = document.getElementById("team-history-count");
+const teamHistoryTableWrap = document.getElementById("team-history-table-wrap");
+const teamRecordsHistoryBody = document.getElementById("team-records-history-body");
+const emptyTeamRecordsHistory = document.getElementById("empty-team-records-history");
 
 // My Stats
 const statTotalRuns = document.getElementById("stat-total-runs");
 const statMatchesPlayed = document.getElementById("stat-matches-played");
 const statAvgRuns = document.getElementById("stat-avg-runs");
+const statEconomy = document.getElementById("stat-economy");
 const statWins = document.getElementById("stat-wins");
+const myCaptainCard = document.getElementById("my-captain-card");
+const capStatRuns = document.getElementById("cap-stat-runs");
+const capStatAvg = document.getElementById("cap-stat-avg");
+const capStatEcon = document.getElementById("cap-stat-econ");
+const capStatWins = document.getElementById("cap-stat-wins");
 const playerRunsWrap = document.getElementById("player-runs-wrap");
 const playerRunsBody = document.getElementById("player-runs-body");
 const emptyPlayerRuns = document.getElementById("empty-player-runs");
 const myMatchesWrap = document.getElementById("my-matches-wrap");
 const myMatchesBody = document.getElementById("my-matches-body");
 const emptyMyMatches = document.getElementById("empty-my-matches");
+
+// Cricbuzz-style Scorecard View
+const scorecardView = document.getElementById("scorecard-view");
+const scTitle = document.getElementById("sc-title");
+const scTypePill = document.getElementById("sc-type-pill");
+const scSubtitle = document.getElementById("sc-subtitle");
+const scBackBtn = document.getElementById("sc-back-btn");
+const scResultBanner = document.getElementById("sc-result-banner");
+const scPlayersBody = document.getElementById("sc-players-body");
+const scOversContainer = document.getElementById("sc-overs-container");
+const scNoBalls = document.getElementById("sc-no-balls");
+const scCommentarySection = document.getElementById("sc-commentary-section");
+const scCommentaryList = document.getElementById("sc-commentary-list");
 
 // Battle room
 const roomStatusPill = document.getElementById("room-status-pill");
@@ -143,6 +173,7 @@ const API_BASE_URL = (
 let currentUser = null;
 let currentPage = "home"; // home | challenge | records | mystats
 let currentRoomId = null;
+let currentTeamRoomId = null;
 let currentRoom = null;
 let isSpectating = false;
 let serverClockOffset = 0;
@@ -224,7 +255,13 @@ function startPolling(intervalMs) {
 
 function startCountdown() {
   stopCountdown();
-  countdownTimer = setInterval(updateTimerVisual, TIMER_TICK_MS);
+  countdownTimer = setInterval(() => {
+    if (currentTeamRoomId && window.TeamFightUI) {
+      window.TeamFightUI.updateTeamTimer();
+    } else {
+      updateTimerVisual();
+    }
+  }, TIMER_TICK_MS);
 }
 
 function getInitial(name) {
@@ -252,25 +289,26 @@ function closeEventStream() {
   }
 }
 
-function connectEventStream(roomId = null) {
+function connectEventStream(roomId = null, teamRoomId = null) {
   closeEventStream();
   if (!currentUser || typeof window.EventSource !== "function") {
-    startPolling(roomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
+    startPolling(roomId || teamRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
     return;
   }
 
-  const query = roomId ? `?roomId=${encodeURIComponent(roomId)}` : "";
+  let query = "";
+  if (roomId) query = `?roomId=${encodeURIComponent(roomId)}`;
+  else if (teamRoomId) query = `?teamRoomId=${encodeURIComponent(teamRoomId)}`;
   const url = `${API_BASE_URL}/api/events${query}`;
   const es = new EventSource(url, { withCredentials: Boolean(API_BASE_URL) });
   eventSource = es;
 
   es.addEventListener("open", () => {
-    // Connected via real-time push — stop fallback polling to save mobile battery/data
     stopPolling();
   });
 
   es.addEventListener("lobby", () => {
-    if (!currentRoomId) {
+    if (!currentRoomId && !currentTeamRoomId) {
       refreshLobby();
     }
   });
@@ -287,8 +325,20 @@ function connectEventStream(roomId = null) {
     }
   });
 
+  es.addEventListener("team_room", (event) => {
+    if (!currentTeamRoomId || !window.TeamFightUI) return;
+    try {
+      const payload = JSON.parse(event.data);
+      if (payload && payload.room) {
+        window.TeamFightUI.renderTeamRoom(payload.room);
+      }
+    } catch {
+      window.TeamFightUI.refreshTeamRoom();
+    }
+  });
+
   es.addEventListener("records", () => {
-    if (currentRoomId) return;
+    if (currentRoomId || currentTeamRoomId) return;
     if (currentPage === "records") {
       refreshRecords();
     } else if (currentPage === "mystats") {
@@ -297,9 +347,8 @@ function connectEventStream(roomId = null) {
   });
 
   es.addEventListener("error", () => {
-    // Fall back to lightweight polling while EventSource reconnects
     if (!pollTimer && currentUser) {
-      startPolling(currentRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
+      startPolling(currentRoomId || currentTeamRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
     }
   });
 }
@@ -310,16 +359,19 @@ function showAuth() {
   closeEventStream();
   currentUser = null;
   currentRoomId = null;
+  currentTeamRoomId = null;
   currentRoom = null;
   isSpectating = false;
   lastLobbySignature = "";
   lastRoomUiSignature = "";
   outgoingChallengesById.clear();
   document.title = BASE_TITLE;
+  if (window.TeamFightUI) window.TeamFightUI.hide();
 
   shell.classList.remove("is-wide");
   dashboardView.hidden = true;
   roomView.hidden = true;
+  scorecardView.hidden = true;
   authView.hidden = false;
   clearBanner(alertBox);
   clearBanner(lobbyAlert);
@@ -329,15 +381,18 @@ function showAuth() {
 function showHub(user, page = currentPage || "home") {
   if (user) currentUser = user;
   currentRoomId = null;
+  currentTeamRoomId = null;
   currentRoom = null;
   isSpectating = false;
   lastRoomUiSignature = "";
   lastLobbySignature = "";
   stopCountdown();
+  if (window.TeamFightUI) window.TeamFightUI.hide();
 
   shell.classList.add("is-wide");
   authView.hidden = true;
   roomView.hidden = true;
+  scorecardView.hidden = true;
   dashboardView.hidden = false;
 
   userAvatar.textContent = getInitial(currentUser.name);
@@ -345,11 +400,34 @@ function showHub(user, page = currentPage || "home") {
   userEmail.textContent = currentUser.email;
 
   setActivePage(page);
-  connectEventStream(null);
+  connectEventStream(null, null);
 }
 
 function showRoom(room) {
   currentRoomId = room.id;
+  currentTeamRoomId = null;
+  isSpectating = Boolean(room.isSpectator);
+  lastLobbySignature = "";
+  lastRoomUiSignature = "";
+  outgoingChallengesById.clear();
+  document.title = BASE_TITLE;
+  if (window.TeamFightUI) window.TeamFightUI.hide();
+
+  shell.classList.add("is-wide");
+  authView.hidden = true;
+  dashboardView.hidden = true;
+  scorecardView.hidden = true;
+  roomView.hidden = false;
+  clearBanner(roomAlert);
+
+  renderRoom(room);
+  connectEventStream(room.id, null);
+  startCountdown();
+}
+
+function showTeamRoom(room) {
+  currentRoomId = null;
+  currentTeamRoomId = room.id;
   isSpectating = Boolean(room.isSpectator);
   lastLobbySignature = "";
   lastRoomUiSignature = "";
@@ -359,11 +437,12 @@ function showRoom(room) {
   shell.classList.add("is-wide");
   authView.hidden = true;
   dashboardView.hidden = true;
-  roomView.hidden = false;
-  clearBanner(roomAlert);
+  roomView.hidden = true;
 
-  renderRoom(room);
-  connectEventStream(room.id);
+  if (window.TeamFightUI) {
+    window.TeamFightUI.show(room);
+  }
+  connectEventStream(null, room.id);
   startCountdown();
 }
 
@@ -416,13 +495,17 @@ function renderLobby(data) {
     incomingChallenges = [],
     outgoingChallenges = [],
     liveMatches = [],
+    openTeamRooms = [],
+    liveTeamMatches = [],
+    teamInvites = [],
   } = data;
 
   const availableUsers = activeUsers.filter((u) => !u.inRoom);
+  const totalInvites = incomingChallenges.length + teamInvites.length;
 
-  if (incomingChallenges.length > 0) {
-    document.title = `(${incomingChallenges.length}) Challenge Invite! — ${BASE_TITLE}`;
-    navInviteBadge.textContent = String(incomingChallenges.length);
+  if (totalInvites > 0) {
+    document.title = `(${totalInvites}) Challenge Invite! — ${BASE_TITLE}`;
+    navInviteBadge.textContent = String(totalInvites);
     navInviteBadge.hidden = false;
   } else {
     document.title = BASE_TITLE;
@@ -437,21 +520,65 @@ function renderLobby(data) {
   }
   outgoingChallengesById = nextOutgoingMap;
 
+  if (window.TeamFightUI) {
+    window.TeamFightUI.renderLobbyData({ openTeamRooms, activeUsers });
+  }
+
   const signature = JSON.stringify({
     page: currentPage,
     availableUsers,
     incomingChallenges,
     outgoingChallenges,
     liveMatches,
+    liveTeamMatches,
+    teamInvites,
   });
   if (signature === lastLobbySignature) return;
   lastLobbySignature = signature;
 
-  // Incoming challenge invites (shown on Home & Challenge)
-  invitesCount.textContent = String(incomingChallenges.length);
+  // Incoming challenge invites (1v1 + Team Fight, shown on Home & Challenge)
+  invitesCount.textContent = String(totalInvites);
   invitesList.textContent = "";
   invitesSection.hidden =
-    incomingChallenges.length === 0 || (currentPage !== "home" && currentPage !== "challenge");
+    totalInvites === 0 || (currentPage !== "home" && currentPage !== "challenge");
+
+  for (const invite of teamInvites) {
+    const [tA, tB] = invite.teams;
+    const li = document.createElement("li");
+    li.className = "user-row is-invite";
+
+    const meta = document.createElement("div");
+    meta.className = "user-meta";
+    const avatar = document.createElement("div");
+    avatar.className = "brand-mark sm";
+    avatar.textContent = "TF";
+    const text = document.createElement("div");
+    text.className = "user-text";
+    const title = document.createElement("div");
+    title.className = "user-title";
+    title.textContent = `${tA.name} vs ${tB.name}`;
+    const sub = document.createElement("div");
+    sub.className = "user-sub";
+    sub.textContent = `${invite.creatorName} invited you to Team Fight`;
+    text.append(title, sub);
+    meta.append(avatar, text);
+
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    actions.append(
+      createButton("Join", "btn-primary btn-sm", () => {
+        if (window.TeamFightUI) window.TeamFightUI.openRoomById(invite.id);
+      }),
+      createButton("Dismiss", "btn-secondary btn-sm", async () => {
+        await apiRequest(`/api/team-rooms/${encodeURIComponent(invite.id)}/dismiss-invite`, {
+          method: "POST",
+        });
+        refreshLobby();
+      })
+    );
+    li.append(meta, actions);
+    invitesList.appendChild(li);
+  }
 
   for (const invite of incomingChallenges) {
     const li = document.createElement("li");
@@ -518,10 +645,38 @@ function renderLobby(data) {
     invitesList.appendChild(li);
   }
 
-  // HOME: Live Matches list for spectators
-  liveCount.textContent = `${liveMatches.length} live`;
+  // HOME: Live Matches list (1v1 + Team Fight) for spectators
+  const totalLive = liveMatches.length + liveTeamMatches.length;
+  liveCount.textContent = `${totalLive} live`;
   liveMatchesList.textContent = "";
-  emptyLive.hidden = liveMatches.length > 0;
+  emptyLive.hidden = totalLive > 0;
+
+  for (const match of liveTeamMatches) {
+    const [tA, tB] = match.teams || [];
+    const li = document.createElement("li");
+    li.className = "match-row";
+
+    const info = document.createElement("div");
+    info.className = "match-info";
+
+    const title = document.createElement("div");
+    title.className = "match-title";
+    const tag = document.createElement("span");
+    tag.className = "match-tag is-team";
+    tag.textContent = "TEAM FIGHT";
+    title.append(tag, document.createTextNode(`${tA.name} vs ${tB.name}`));
+
+    const sub = document.createElement("div");
+    sub.className = "match-sub";
+    sub.textContent = `Score: ${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets} · ${formatPhaseLabel(match)}`;
+
+    info.append(title, sub);
+    const watchBtn = createButton("Spectate", "btn-primary btn-sm", () => {
+      if (window.TeamFightUI) window.TeamFightUI.openRoomById(match.id);
+    });
+    li.append(info, watchBtn);
+    liveMatchesList.appendChild(li);
+  }
 
   for (const match of liveMatches) {
     const [p1, p2] = match.players || [];
@@ -533,7 +688,10 @@ function renderLobby(data) {
 
     const title = document.createElement("div");
     title.className = "match-title";
-    title.textContent = p1 && p2 ? `${p1.name} vs ${p2.name}` : "Live Match";
+    const tag = document.createElement("span");
+    tag.className = "match-tag";
+    tag.textContent = "1v1";
+    title.append(tag, document.createTextNode(p1 && p2 ? `${p1.name} vs ${p2.name}` : "Live Match"));
 
     const sub = document.createElement("div");
     sub.className = "match-sub";
@@ -659,9 +817,147 @@ function renderLobby(data) {
   }
 }
 
+function setRecordsMode(mode) {
+  const isTeam = mode === "team";
+  recordsTab1v1.classList.toggle("is-active", !isTeam);
+  recordsTab1v1.setAttribute("aria-selected", String(!isTeam));
+  recordsTabTeam.classList.toggle("is-active", isTeam);
+  recordsTabTeam.setAttribute("aria-selected", String(isTeam));
+  recordsPanel1v1.hidden = isTeam;
+  recordsPanelTeam.hidden = !isTeam;
+}
+
+function makeBallChip(ball) {
+  const chip = document.createElement("span");
+  chip.className = "cb-ball";
+  if (ball.outcome === "OUT") {
+    chip.classList.add("is-wicket");
+    chip.textContent = "W";
+  } else if (ball.outcome === "FORFEIT") {
+    chip.classList.add("is-wicket");
+    chip.textContent = "F";
+  } else {
+    if (ball.runs === 4) chip.classList.add("is-four");
+    else if (ball.runs === 6) chip.classList.add("is-six");
+    chip.textContent = String(ball.runs);
+  }
+  return chip;
+}
+
+async function openScorecard(matchNumber) {
+  clearBanner(lobbyAlert);
+  try {
+    const res = await apiRequest(`/api/matches/${encodeURIComponent(matchNumber)}`);
+    renderScorecard(res.match);
+    dashboardView.hidden = true;
+    roomView.hidden = true;
+    scorecardView.hidden = false;
+  } catch (err) {
+    setBanner(lobbyAlert, err.message, "error");
+  }
+}
+
+function renderScorecard(match) {
+  const isTeam = match.matchType === "team";
+  scTypePill.textContent = isTeam ? "TEAM FIGHT" : "1v1";
+  scTypePill.className = `match-tag${isTeam ? " is-team" : ""}`;
+  scTitle.textContent = `Match #${match.matchNumber}`;
+
+  if (isTeam && match.details && Array.isArray(match.details.teams)) {
+    const [tA, tB] = match.details.teams;
+    scSubtitle.textContent = `${tA.name} (${tA.score}/${tA.wickets}) vs ${tB.name} (${tB.score}/${tB.wickets})`;
+  } else {
+    const [p1, p2] = match.players || [];
+    scSubtitle.textContent = p1 && p2 ? `${p1.name} (${p1.runs}) vs ${p2.name} (${p2.runs})` : "";
+  }
+  scResultBanner.textContent = match.winReason || (match.winnerName ? `${match.winnerName} won` : "Match tied");
+
+  // Batting & Bowling summary table
+  scPlayersBody.textContent = "";
+  for (const p of match.players || []) {
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    const label = `${p.name}${p.isCaptain ? " (C)" : ""}${p.out ? " • out" : ""}`;
+    tdName.textContent = isTeam && p.teamName ? `${label} — ${p.teamName}` : label;
+
+    const tdR = document.createElement("td");
+    tdR.textContent = String(p.runs || 0);
+    const tdB = document.createElement("td");
+    tdB.textContent = String(p.ballsFaced || 0);
+    const tdW = document.createElement("td");
+    tdW.textContent = String(p.wickets || 0);
+    const tdEcon = document.createElement("td");
+    tdEcon.textContent = p.ballsBowled > 0 ? Number(p.economy || 0).toFixed(2) : "-";
+
+    tr.append(tdName, tdR, tdB, tdW, tdEcon);
+    scPlayersBody.appendChild(tr);
+  }
+
+  // Over-by-over Cricbuzz-style bubbles
+  const inningsOvers = Array.isArray(match.inningsOvers) ? match.inningsOvers : [];
+  scOversContainer.textContent = "";
+  scNoBalls.hidden = inningsOvers.length > 0;
+
+  for (const inn of inningsOvers) {
+    const title = document.createElement("div");
+    title.className = "cb-innings-title";
+    title.textContent = `Innings ${inn.innings}`;
+    scOversContainer.appendChild(title);
+
+    for (const over of inn.overs || []) {
+      const card = document.createElement("div");
+      card.className = "cb-over-card";
+
+      const head = document.createElement("div");
+      head.className = "cb-over-head";
+      const oLabel = document.createElement("span");
+      oLabel.textContent = `Over ${over.overNumber}`;
+      const oRuns = document.createElement("span");
+      oRuns.className = "cb-over-runs";
+      oRuns.textContent = `${over.runs} run${over.runs === 1 ? "" : "s"}${over.wickets ? ` · ${over.wickets} wkt` : ""}`;
+      head.append(oLabel, oRuns);
+
+      const ballsRow = document.createElement("div");
+      ballsRow.className = "cb-balls-row";
+      for (const ball of over.balls || []) {
+        ballsRow.appendChild(makeBallChip(ball));
+      }
+
+      card.append(head, ballsRow);
+      scOversContainer.appendChild(card);
+    }
+  }
+
+  // Ball-by-ball commentary (newest first, Cricbuzz style)
+  const ballLog = Array.isArray(match.ballLog) ? match.ballLog : [];
+  scCommentarySection.hidden = ballLog.length === 0;
+  scCommentaryList.textContent = "";
+  for (const b of [...ballLog].reverse()) {
+    const li = document.createElement("li");
+    li.className = "cb-comm-item";
+    const overSpan = document.createElement("span");
+    overSpan.className = "cb-over-label";
+    overSpan.textContent = `${b.over}.${b.ballInOver}`;
+    const chip = makeBallChip(b);
+    chip.classList.add("is-sm");
+    const text = document.createElement("span");
+    if (b.outcome === "OUT") {
+      text.textContent = `${b.bowlerName} to ${b.batterName}, OUT! (${b.batterPick} vs ${b.bowlerPick})`;
+    } else if (b.outcome === "FORFEIT") {
+      text.textContent = `${b.bowlerName} to ${b.batterName}, 3 consecutive defaults — match ended.`;
+    } else {
+      text.textContent = `${b.bowlerName} to ${b.batterName}, ${b.runs} run${b.runs === 1 ? "" : "s"} (${b.batterPick} vs ${b.bowlerPick})`;
+    }
+    li.append(overSpan, chip, text);
+    scCommentaryList.appendChild(li);
+  }
+}
+
 function renderRecords(data) {
   const topPlayers = Array.isArray(data.topPlayers) ? data.topPlayers : [];
   const matches = Array.isArray(data.matches) ? data.matches : [];
+  const teamMatches = Array.isArray(data.teamMatches) ? data.teamMatches : [];
+  const captainStats = Array.isArray(data.captainStats) ? data.captainStats : [];
 
   topPlayersGrid.hidden = topPlayers.length === 0;
   emptyTopPlayers.hidden = topPlayers.length > 0;
@@ -700,6 +996,8 @@ function renderRecords(data) {
   for (const m of matches) {
     const [p1, p2] = m.players || [{ name: "Player A", runs: 0 }, { name: "Player B", runs: 0 }];
     const tr = document.createElement("tr");
+    tr.className = "clickable-row";
+    tr.addEventListener("click", () => openScorecard(m.matchNumber));
 
     const tdNum = document.createElement("td");
     tdNum.textContent = `#${m.matchNumber}`;
@@ -719,13 +1017,72 @@ function renderRecords(data) {
     tr.append(tdNum, tdMatch, tdScores, tdWinner);
     recordsHistoryBody.appendChild(tr);
   }
+
+  // Captain Stats leaderboard
+  captainStatsWrap.hidden = captainStats.length === 0;
+  emptyCaptainStats.hidden = captainStats.length > 0;
+  captainStatsBody.textContent = "";
+  for (const c of captainStats) {
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    tdName.textContent = c.playerName;
+    const tdRuns = document.createElement("td");
+    tdRuns.textContent = String(c.totalRuns);
+    const tdAvg = document.createElement("td");
+    tdAvg.textContent = Number(c.avgRuns).toFixed(2);
+    const tdEcon = document.createElement("td");
+    tdEcon.textContent = c.ballsBowled > 0 ? Number(c.economy).toFixed(2) : "-";
+    tr.append(tdName, tdRuns, tdAvg, tdEcon);
+    captainStatsBody.appendChild(tr);
+  }
+
+  // Separate Team Match History
+  teamHistoryCount.textContent = `${teamMatches.length} match${teamMatches.length === 1 ? "" : "es"}`;
+  teamHistoryTableWrap.hidden = teamMatches.length === 0;
+  emptyTeamRecordsHistory.hidden = teamMatches.length > 0;
+  teamRecordsHistoryBody.textContent = "";
+
+  for (const m of teamMatches) {
+    const teams = (m.details && Array.isArray(m.details.teams)) ? m.details.teams : [];
+    const [tA, tB] = teams.length >= 2 ? teams : [{ name: "Team A", score: 0, wickets: 0 }, { name: "Team B", score: 0, wickets: 0 }];
+    const tr = document.createElement("tr");
+    tr.className = "clickable-row";
+    tr.addEventListener("click", () => openScorecard(m.matchNumber));
+
+    const tdNum = document.createElement("td");
+    tdNum.textContent = `#${m.matchNumber}`;
+    const tdTeams = document.createElement("td");
+    tdTeams.textContent = `${tA.name} vs ${tB.name}`;
+    const tdScores = document.createElement("td");
+    tdScores.textContent = `${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets}`;
+    const tdWinner = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
+    pill.textContent = m.winnerName ? m.winnerName : "Tie";
+    tdWinner.appendChild(pill);
+
+    tr.append(tdNum, tdTeams, tdScores, tdWinner);
+    teamRecordsHistoryBody.appendChild(tr);
+  }
 }
 
 function renderMyStats(data) {
   statTotalRuns.textContent = String(data.totalRuns || 0);
   statMatchesPlayed.textContent = String(data.matchesPlayed || 0);
   statAvgRuns.textContent = Number(data.avgRuns || 0).toFixed(2);
+  statEconomy.textContent = data.ballsBowled > 0 ? Number(data.economy || 0).toFixed(2) : "0.00";
   statWins.textContent = String(data.wins || 0);
+
+  if (data.myCaptainStats) {
+    myCaptainCard.hidden = false;
+    capStatRuns.textContent = String(data.myCaptainStats.totalRuns || 0);
+    capStatAvg.textContent = Number(data.myCaptainStats.avgRuns || 0).toFixed(2);
+    capStatEcon.textContent =
+      data.myCaptainStats.ballsBowled > 0 ? Number(data.myCaptainStats.economy || 0).toFixed(2) : "0.00";
+    capStatWins.textContent = String(data.myCaptainStats.wins || 0);
+  } else {
+    myCaptainCard.hidden = true;
+  }
 
   const playerRuns = Array.isArray(data.playerRuns) ? data.playerRuns : [];
   playerRunsWrap.hidden = playerRuns.length === 0;
@@ -750,7 +1107,10 @@ function renderMyStats(data) {
     const tdAvg = document.createElement("td");
     tdAvg.textContent = Number(p.avgRuns).toFixed(2);
 
-    tr.append(tdName, tdMatches, tdRuns, tdAvg);
+    const tdEcon = document.createElement("td");
+    tdEcon.textContent = p.ballsBowled > 0 ? Number(p.economy || 0).toFixed(2) : "-";
+
+    tr.append(tdName, tdMatches, tdRuns, tdAvg, tdEcon);
     playerRunsBody.appendChild(tr);
   }
 
@@ -761,12 +1121,14 @@ function renderMyStats(data) {
 
   for (const m of myMatches) {
     const tr = document.createElement("tr");
+    tr.className = "clickable-row";
+    tr.addEventListener("click", () => openScorecard(m.matchNumber));
 
     const tdNum = document.createElement("td");
     tdNum.textContent = `#${m.matchNumber}`;
 
     const tdOpp = document.createElement("td");
-    tdOpp.textContent = m.opponentName;
+    tdOpp.textContent = m.matchType === "team" ? `${m.opponentName} (TF)` : m.opponentName;
 
     const tdScore = document.createElement("td");
     tdScore.textContent = `${m.myRuns} - ${m.opponentRuns}`;
@@ -1169,12 +1531,16 @@ function renderRoom(room) {
 }
 
 async function refreshLobby() {
-  if (!currentUser || currentRoomId) return;
+  if (!currentUser || currentRoomId || currentTeamRoomId) return;
   try {
     const data = await apiRequest("/api/lobby");
-    // Auto-redirect directly into the live match if this user is a participant
+    // Auto-redirect directly into the live 1v1 or Team Fight room if this user is a participant
     if (data.activeRoom) {
       showRoom(data.activeRoom);
+      return;
+    }
+    if (data.activeTeamRoom) {
+      showTeamRoom(data.activeTeamRoom);
       return;
     }
     renderLobby(data);
@@ -1239,6 +1605,8 @@ async function runPollTick() {
   try {
     if (currentRoomId) {
       await refreshRoom();
+    } else if (currentTeamRoomId && window.TeamFightUI) {
+      await window.TeamFightUI.refreshTeamRoom();
     } else if (currentPage === "records") {
       await refreshRecords();
     } else if (currentPage === "mystats") {
@@ -1256,14 +1624,19 @@ document.addEventListener("visibilitychange", () => {
   if (currentRoomId) {
     refreshRoom();
     if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
-      connectEventStream(currentRoomId);
+      connectEventStream(currentRoomId, null);
+    }
+  } else if (currentTeamRoomId && window.TeamFightUI) {
+    window.TeamFightUI.refreshTeamRoom();
+    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+      connectEventStream(null, currentTeamRoomId);
     }
   } else {
     refreshLobby();
     if (currentPage === "records") refreshRecords();
     if (currentPage === "mystats") refreshMyStats();
     if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
-      connectEventStream(null);
+      connectEventStream(null, null);
     }
   }
 });
@@ -1272,6 +1645,12 @@ navButtons.forEach((btn) => {
   btn.addEventListener("click", () => setActivePage(btn.dataset.page));
 });
 goChallengeBtn.addEventListener("click", () => setActivePage("challenge"));
+recordsTab1v1.addEventListener("click", () => setRecordsMode("1v1"));
+recordsTabTeam.addEventListener("click", () => setRecordsMode("team"));
+scBackBtn.addEventListener("click", () => {
+  scorecardView.hidden = true;
+  dashboardView.hidden = false;
+});
 
 tabLogin.addEventListener("click", () => switchTab("login"));
 tabSignup.addEventListener("click", () => switchTab("signup"));
@@ -1413,6 +1792,22 @@ async function bootstrap() {
   } catch {
     showAuth();
   }
+}
+
+if (window.TeamFightUI) {
+  window.TeamFightUI.init({
+    apiRequest,
+    setBanner,
+    clearBanner,
+    getCurrentUser: () => currentUser,
+    getServerNow,
+    syncClock: (serverNow) => {
+      if (typeof serverNow === "number") serverClockOffset = serverNow - Date.now();
+    },
+    showTeamRoom,
+    returnToHub: (page) => showHub(null, page || "home"),
+    showLobbyError: (msg) => setBanner(lobbyAlert, msg, "error"),
+  });
 }
 
 bootstrap();
