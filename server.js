@@ -59,33 +59,68 @@ const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
 const CHALLENGES_FILE = path.join(DATA_DIR, "challenges.json");
 const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
 const TEAM_ROOMS_FILE = path.join(DATA_DIR, "team_rooms.json");
+const TOURNAMENTS_FILE = path.join(DATA_DIR, "tournaments.json");
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const MATCHES_FILE = path.join(DATA_DIR, "matches.json");
 
 const SESSION_COOKIE = "sid";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 const ACTIVE_WINDOW_MS = 1000 * 15; // 15 seconds heartbeat window
-const MAX_BODY_BYTES = 64 * 1024; // 64 KB
+const MAX_BODY_BYTES = 350 * 1024; // 350 KB (supports compressed avatar images)
+const MAX_AVATAR_LEN = 260000;
+const AVATAR_DATA_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Hand Cricket timing & rules (configurable via .env)
-const ROUND_DURATION_MS = Math.max(2000, Number(process.env.ROUND_DURATION_MS) || 10 * 1000); // 10s ball timer shown to players
+// Hand Cricket timing & rules (global organiser-configurable presets + fixed 3s warning/result window)
+const ALLOWED_TIMER_PRESETS_SEC = [10, 15, 20, 30];
+const DEFAULT_SELECTION_TIMER_SEC = 10;
+const FIXED_WARNING_MS = 3000;
+const ENV_ROUND_DURATION_SET = Boolean(process.env.ROUND_DURATION_MS);
+const ROUND_DURATION_MS = Math.max(2000, Number(process.env.ROUND_DURATION_MS) || DEFAULT_SELECTION_TIMER_SEC * 1000);
 const PICK_WINDOW_MS = Math.min(
   ROUND_DURATION_MS - 500,
-  Math.max(1000, Number(process.env.PICK_WINDOW_MS) || 7 * 1000)
-); // Players may pick until 3s remain on the 10s timer
-const REVEAL_EARLY_MS = Math.max(500, Number(process.env.REVEAL_EARLY_MS) || 2500); // Brief reveal pause when both players pick early
+  Math.max(1000, Number(process.env.PICK_WINDOW_MS) || (ROUND_DURATION_MS - FIXED_WARNING_MS))
+);
+const REVEAL_EARLY_MS = Math.max(500, Number(process.env.REVEAL_EARLY_MS) || FIXED_WARNING_MS); // Fixed 3s ball-result display
+const SYNC_START_BUFFER_MS = Math.max(
+  0,
+  process.env.SYNC_START_BUFFER_MS !== undefined
+    ? Number(process.env.SYNC_START_BUFFER_MS)
+    : ENV_ROUND_DURATION_SET
+    ? 0
+    : 500
+);
 const MAX_CONSECUTIVE_DEFAULTS = 3; // 3 default picks in a row forfeits the match
 const MAX_BALL_HISTORY = 30;
-const GAME_TIMING = {
-  roundDurationMs: ROUND_DURATION_MS,
-  pickWindowMs: PICK_WINDOW_MS,
-  revealEarlyMs: REVEAL_EARLY_MS,
-};
+
+function getGameTiming() {
+  const savedSec = store.settings && Number(store.settings.selectionTimerSec);
+  if (ALLOWED_TIMER_PRESETS_SEC.includes(savedSec)) {
+    const roundDurationMs = savedSec * 1000;
+    const pickWindowMs = Math.max(1000, roundDurationMs - FIXED_WARNING_MS);
+    return {
+      selectionTimerSec: savedSec,
+      roundDurationMs,
+      pickWindowMs,
+      lockRemainingMs: FIXED_WARNING_MS,
+      revealEarlyMs: REVEAL_EARLY_MS,
+      syncBufferMs: SYNC_START_BUFFER_MS,
+    };
+  }
+  return {
+    selectionTimerSec: Math.round(ROUND_DURATION_MS / 1000),
+    roundDurationMs: ROUND_DURATION_MS,
+    pickWindowMs: PICK_WINDOW_MS,
+    lockRemainingMs: Math.max(500, ROUND_DURATION_MS - PICK_WINDOW_MS),
+    revealEarlyMs: REVEAL_EARLY_MS,
+    syncBufferMs: SYNC_START_BUFFER_MS,
+  };
+}
 
 // In-memory store tuning for 100+ users & 50+ concurrent live battle rooms
 const FLUSH_DEBOUNCE_MS = 300;
 const PRUNE_INTERVAL_MS = 30 * 1000;
-const GAME_TICK_MS = 500;
+const GAME_TICK_MS = 200; // Tight 200ms tick for crisp synchronized transitions
 const SSE_HEARTBEAT_MS = 10 * 1000;
 const MAX_CLOSED_ROOMS = 50;
 const CLOSED_ROOM_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -99,6 +134,11 @@ let nextSseClientId = 1;
 let cachedStats = null;
 let lobbyBroadcastTimer = null;
 
+// In-memory global live chat ring buffer
+const globalChatMessages = [];
+const MAX_GLOBAL_CHAT_MESSAGES = 100;
+const MAX_CHAT_MESSAGE_LEN = 300;
+
 // In-memory JSON store & flush coordination
 const store = {
   users: [],
@@ -106,6 +146,8 @@ const store = {
   challenges: [],
   rooms: [],
   teamRooms: [],
+  tournaments: [],
+  settings: {},
   matches: [],
   loaded: false,
 };
@@ -115,6 +157,8 @@ const storeFiles = {
   challenges: CHALLENGES_FILE,
   rooms: ROOMS_FILE,
   teamRooms: TEAM_ROOMS_FILE,
+  tournaments: TOURNAMENTS_FILE,
+  settings: SETTINGS_FILE,
   matches: MATCHES_FILE,
 };
 const flushTimers = new Map();
@@ -186,6 +230,8 @@ function initStore() {
   const loadedChallenges = readJsonFile(CHALLENGES_FILE, []);
   const loadedRooms = readJsonFile(ROOMS_FILE, []);
   const loadedTeamRooms = readJsonFile(TEAM_ROOMS_FILE, []);
+  const loadedTournaments = readJsonFile(TOURNAMENTS_FILE, []);
+  const loadedSettings = readJsonFile(SETTINGS_FILE, {});
   const loadedMatches = readJsonFile(MATCHES_FILE, []);
 
   store.users = Array.isArray(loadedUsers) ? loadedUsers : [];
@@ -196,6 +242,11 @@ function initStore() {
   store.challenges = Array.isArray(loadedChallenges) ? loadedChallenges : [];
   store.rooms = Array.isArray(loadedRooms) ? loadedRooms : [];
   store.teamRooms = Array.isArray(loadedTeamRooms) ? loadedTeamRooms : [];
+  store.tournaments = Array.isArray(loadedTournaments) ? loadedTournaments : [];
+  store.settings =
+    loadedSettings && typeof loadedSettings === "object" && !Array.isArray(loadedSettings)
+      ? loadedSettings
+      : {};
   store.matches = Array.isArray(loadedMatches) ? loadedMatches : [];
   store.loaded = true;
 }
@@ -213,7 +264,14 @@ function flushKey(key) {
   }
   dirtyKeys.delete(key);
   // Skip local JSON disk writes for durable tables when Neon Postgres is enabled
-  if (db.isEnabled() && (key === "users" || key === "sessions" || key === "matches")) {
+  if (
+    db.isEnabled() &&
+    (key === "users" ||
+      key === "sessions" ||
+      key === "matches" ||
+      key === "tournaments" ||
+      key === "settings")
+  ) {
     return;
   }
   try {
@@ -386,12 +444,22 @@ function getActiveTeamRoomForUser(userId, teamRooms = readTeamRooms()) {
   );
 }
 
+function getUsersAvatarMap() {
+  const map = new Map();
+  for (const u of readUsers()) {
+    if (u.avatarUrl) map.set(u.id, u.avatarUrl);
+  }
+  return map;
+}
+
 function broadcastTeamRoomUpdate(room, now = Date.now()) {
   if (!room || sseClients.size === 0) return;
+  const avatarMap = getUsersAvatarMap();
+  const timing = getGameTiming();
   for (const client of sseClients.values()) {
     if (client.teamRoomId === room.id) {
       writeSseEvent(client, "team_room", {
-        room: tf.sanitizeTeamRoom(room, client.userId, now, GAME_TIMING),
+        room: tf.sanitizeTeamRoom(room, client.userId, now, timing, avatarMap),
       });
     }
   }
@@ -436,6 +504,26 @@ function broadcastRecordsUpdate() {
   }
 }
 
+function broadcastChatMessage(message) {
+  if (sseClients.size === 0) return;
+  for (const client of sseClients.values()) {
+    writeSseEvent(client, "chat", { message });
+  }
+}
+
+function broadcastSettingsUpdate() {
+  if (sseClients.size === 0) return;
+  const timing = getGameTiming();
+  const payload = {
+    selectionTimerSec: timing.selectionTimerSec,
+    warningSec: FIXED_WARNING_MS / 1000,
+    presets: ALLOWED_TIMER_PRESETS_SEC,
+  };
+  for (const client of sseClients.values()) {
+    writeSseEvent(client, "settings", payload);
+  }
+}
+
 function getCachedRankings() {
   if (!cachedStats) {
     cachedStats = buildPlayerStatsList(readMatches());
@@ -468,10 +556,11 @@ function recordFinishedMatch(room) {
   const winnerPlayer = room.players.find((p) => p.id === game.winnerId) || null;
   const playerStats = game.playerStats || {};
 
+  const tMeta = room.tournamentMeta || null;
   const record = {
     matchNumber: nextMatchNumber,
     roomId: room.id,
-    matchType: "1v1",
+    matchType: tMeta ? "tournament" : "1v1",
     players: room.players.map((p) => {
       const s = playerStats[p.id] || {};
       return {
@@ -491,6 +580,14 @@ function recordFinishedMatch(room) {
     completedAt: new Date().toISOString(),
     details: {
       ballLog: Array.isArray(game.ballLog) ? game.ballLog : [],
+      ...(tMeta
+        ? {
+            tournamentId: tMeta.tournamentId,
+            tournamentName: tMeta.tournamentName,
+            scheduledMatchLabel: tMeta.label,
+            subType: "1v1",
+          }
+        : {}),
     },
   };
 
@@ -498,6 +595,9 @@ function recordFinishedMatch(room) {
   saveMatches(matches);
   invalidateStatsCache();
   game.recorded = true;
+  if (tMeta) {
+    markTournamentMatchCompleted(room, record);
+  }
   if (db.isEnabled()) {
     db.insertMatch(record).catch((err) =>
       console.error("Failed to insert match into Postgres:", err.message)
@@ -518,10 +618,11 @@ function recordFinishedTeamMatch(room) {
   const statsMap = game.playerStats || {};
   const allStats = Object.values(statsMap);
 
+  const tMeta = room.tournamentMeta || null;
   const record = {
     matchNumber: nextMatchNumber,
     roomId: room.id,
-    matchType: "team",
+    matchType: tMeta ? "tournament" : "team",
     players: allStats.map((s) => ({
       id: s.id,
       name: s.name,
@@ -560,6 +661,14 @@ function recordFinishedTeamMatch(room) {
       ],
       captainIds: game.captainIds || {},
       ballLog: Array.isArray(game.ballLog) ? game.ballLog : [],
+      ...(tMeta
+        ? {
+            tournamentId: tMeta.tournamentId,
+            tournamentName: tMeta.tournamentName,
+            scheduledMatchLabel: tMeta.label,
+            subType: "team",
+          }
+        : {}),
     },
   };
 
@@ -567,6 +676,9 @@ function recordFinishedTeamMatch(room) {
   saveMatches(matches);
   invalidateStatsCache();
   game.recorded = true;
+  if (tMeta) {
+    markTournamentMatchCompleted(room, record);
+  }
   if (db.isEnabled()) {
     db.insertMatch(record).catch((err) =>
       console.error("Failed to insert team match into Postgres:", err.message)
@@ -787,11 +899,16 @@ function createInitialGame(players) {
 }
 
 function startNewRound(game, now) {
+  const timing = getGameTiming();
+  const syncAt = now + timing.syncBufferMs;
   game.round += 1;
   game.roundPhase = "picking";
-  game.roundStartedAt = now;
-  game.roundPickDeadlineAt = now + PICK_WINDOW_MS;
-  game.roundEndsAt = now + ROUND_DURATION_MS;
+  game.ballReadyIds = [];
+  game.selectionSyncAt = syncAt;
+  game.roundStartedAt = syncAt;
+  game.roundPickDeadlineAt = syncAt + timing.pickWindowMs;
+  game.selectionDeadlineAt = game.roundPickDeadlineAt;
+  game.roundEndsAt = syncAt + timing.roundDurationMs;
   game.revealEndsAt = null;
   game.currentPicks = {};
 }
@@ -1002,10 +1119,11 @@ function resolveCurrentRound(room, now, resolvedByTimeout) {
     game.rematchPlayerIds = [];
     recordFinishedMatch(room);
   } else {
+    const timing = getGameTiming();
     game.roundPhase = "reveal";
     game.revealEndsAt = resolvedByTimeout
       ? Math.max(now + 1200, game.roundEndsAt)
-      : Math.min(game.roundEndsAt, now + REVEAL_EARLY_MS);
+      : Math.min(game.roundEndsAt, now + timing.revealEarlyMs);
   }
 }
 
@@ -1037,6 +1155,14 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
   const game = room.game;
   const isParticipant = room.players.some((p) => p.id === userId);
   const opponent = room.players.find((p) => p.id !== userId) || null;
+  const usersById = new Map(readUsers().map((u) => [u.id, u]));
+  const playersWithAvatars = room.players.map((p) => {
+    const u = usersById.get(p.id);
+    return {
+      ...p,
+      avatarUrl: u && u.avatarUrl ? u.avatarUrl : null,
+    };
+  });
   let safeGame = null;
 
   if (game) {
@@ -1053,6 +1179,7 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
       pickStatuses[p.id] = Boolean(game.currentPicks && game.currentPicks[p.id]);
     }
 
+    const timing = getGameTiming();
     safeGame = {
       ...game,
       myPick,
@@ -1061,9 +1188,19 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
       currentPicks:
         game.roundPhase === "reveal" || game.phase === "finished" ? game.currentPicks : undefined,
       config: {
-        roundDurationMs: ROUND_DURATION_MS,
-        pickWindowMs: PICK_WINDOW_MS,
-        lockRemainingMs: ROUND_DURATION_MS - PICK_WINDOW_MS,
+        roundDurationMs:
+          game.roundEndsAt && game.selectionSyncAt
+            ? Math.max(timing.roundDurationMs, game.roundEndsAt - game.selectionSyncAt)
+            : timing.roundDurationMs,
+        pickWindowMs:
+          game.roundPickDeadlineAt && game.selectionSyncAt
+            ? Math.max(1000, game.roundPickDeadlineAt - game.selectionSyncAt)
+            : timing.pickWindowMs,
+        lockRemainingMs:
+          game.roundEndsAt && game.roundPickDeadlineAt
+            ? Math.max(500, game.roundEndsAt - game.roundPickDeadlineAt)
+            : timing.lockRemainingMs,
+        selectionTimerSec: timing.selectionTimerSec,
         maxConsecutiveDefaults: MAX_CONSECUTIVE_DEFAULTS,
       },
     };
@@ -1071,9 +1208,11 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
 
   return {
     id: room.id,
-    players: room.players,
+    players: playersWithAvatars,
     status: room.status,
     isSpectator: !isParticipant,
+    isTournament: Boolean(room.tournamentMeta),
+    tournamentMeta: room.tournamentMeta || null,
     createdAt: room.createdAt,
     closedAt: room.closedAt,
     closedBy: room.closedBy,
@@ -1137,9 +1276,11 @@ function enrichChallenge(challenge, usersById) {
     fromUserId: challenge.fromUserId,
     fromUserName: fromUser ? fromUser.name : "Unknown",
     fromUserEmail: fromUser ? fromUser.email : "",
+    fromUserAvatarUrl: fromUser ? fromUser.avatarUrl || null : null,
     toUserId: challenge.toUserId,
     toUserName: toUser ? toUser.name : "Unknown",
     toUserEmail: toUser ? toUser.email : "",
+    toUserAvatarUrl: toUser ? toUser.avatarUrl || null : null,
     status: challenge.status,
     roomId: challenge.roomId || null,
     createdAt: challenge.createdAt,
@@ -1164,11 +1305,73 @@ function hashToken(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+function readTournaments() {
+  ensureStoreLoaded();
+  return store.tournaments;
+}
+
+function saveTournaments(tournaments) {
+  store.tournaments = tournaments;
+  scheduleFlush("tournaments");
+  scheduleLobbyBroadcast();
+}
+
+function persistTournament(tournament) {
+  if (db.isEnabled()) {
+    db.upsertTournament(tournament).catch((err) =>
+      console.error("Failed to save tournament to Postgres:", err.message)
+    );
+  }
+}
+
+function markTournamentMatchCompleted(room, matchRecord) {
+  const meta = room && room.tournamentMeta;
+  if (!meta || !meta.tournamentId || !meta.scheduledMatchId) return;
+  const tournaments = readTournaments();
+  const tournament = tournaments.find((t) => t.id === meta.tournamentId);
+  if (!tournament || !Array.isArray(tournament.matches)) return;
+  const scheduled = tournament.matches.find((m) => m.id === meta.scheduledMatchId);
+  if (!scheduled) return;
+
+  scheduled.status = "completed";
+  scheduled.matchNumber = matchRecord.matchNumber;
+  scheduled.winnerName = matchRecord.winnerName || "Tie";
+  if (room.kind === "team" && Array.isArray(room.teams)) {
+    scheduled.scoreSummary = `${room.teams[0].score}/${room.teams[0].wickets} - ${room.teams[1].score}/${room.teams[1].wickets}`;
+  } else if (Array.isArray(matchRecord.players) && matchRecord.players.length === 2) {
+    scheduled.scoreSummary = `${matchRecord.players[0].runs} - ${matchRecord.players[1].runs}`;
+  }
+
+  // Tournaments remain active so organisers can schedule follow-up fixtures (e.g. knockouts/finals)
+  // until the organiser explicitly clicks "Mark Tournament as Completed".
+  saveTournaments(tournaments);
+  persistTournament(tournament);
+}
+
+function markTournamentMatchCancelled(room, reason) {
+  const meta = room && room.tournamentMeta;
+  if (!meta || !meta.tournamentId || !meta.scheduledMatchId) return;
+  const tournaments = readTournaments();
+  const tournament = tournaments.find((t) => t.id === meta.tournamentId);
+  if (!tournament || !Array.isArray(tournament.matches)) return;
+  const scheduled = tournament.matches.find((m) => m.id === meta.scheduledMatchId);
+  if (!scheduled || scheduled.status === "completed") return;
+
+  scheduled.status = "cancelled";
+  scheduled.winnerName = "Cancelled";
+  scheduled.scoreSummary = reason ? reason.slice(0, 40) : "Cancelled";
+
+  saveTournaments(tournaments);
+  persistTournament(tournament);
+}
+
 function sanitizeUser(user) {
   return {
     id: user.id,
     name: user.name,
     email: user.email,
+    role: user.role === "organiser" ? "organiser" : "player",
+    avatarUrl: user.avatarUrl || null,
     createdAt: user.createdAt,
   };
 }
@@ -1347,6 +1550,9 @@ function serveStaticFile(req, res, pathname) {
       "Content-Type": contentType,
       "Content-Length": stats.size,
       "X-Content-Type-Options": "nosniff",
+      "Cache-Control": [".html", ".js", ".css"].includes(ext)
+        ? "no-cache, must-revalidate"
+        : "public, max-age=3600",
     });
 
     if (req.method === "HEAD") {
@@ -1379,11 +1585,14 @@ async function handleApiRequest(req, res, pathname) {
       return sendJson(res, 409, { error: "An account with this email already exists." });
     }
 
+    // All newly created accounts strictly default to the Player role
     const { salt, hash } = await hashPassword(password);
     const newUser = {
       id: crypto.randomUUID(),
       name,
       email,
+      role: "player",
+      avatarUrl: null,
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: new Date().toISOString(),
@@ -1464,6 +1673,64 @@ async function handleApiRequest(req, res, pathname) {
     return sendJson(res, 200, { user: sanitizeUser(auth.user) });
   }
 
+  // Dedicated role promotion endpoint (Player -> Organiser)
+  // Requires either an authenticated Organiser session OR a matching ROLE_UPDATE_SECRET (?key=... or x-admin-key)
+  if (req.method === "GET" && pathname === "/api/updaterole") {
+    const requestUrl = new URL(req.url, `http://${req.headers.host || DEFAULT_HOST_HEADER}`);
+    const callerAuth = getAuthenticatedUser(req);
+    const isOrganiserCaller = Boolean(callerAuth && callerAuth.user.role === "organiser");
+    const configuredSecret = (process.env.ROLE_UPDATE_SECRET || "").trim();
+    const providedKey = (
+      requestUrl.searchParams.get("key") ||
+      req.headers["x-admin-key"] ||
+      ""
+    ).toString().trim();
+
+    let hasValidSecret = false;
+    if (configuredSecret && providedKey) {
+      const a = Buffer.from(providedKey);
+      const b = Buffer.from(configuredSecret);
+      hasValidSecret = a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+
+    if (!isOrganiserCaller && !hasValidSecret) {
+      return sendJson(
+        res,
+        callerAuth ? 403 : 401,
+        {
+          error:
+            "Forbidden. Log in as an Organiser or provide a valid ROLE_UPDATE_SECRET key to update roles.",
+        }
+      );
+    }
+
+    const email = (requestUrl.searchParams.get("email") || "").trim().toLowerCase();
+    const role = (requestUrl.searchParams.get("role") || "").trim().toLowerCase();
+
+    if (!EMAIL_RE.test(email)) {
+      return sendJson(res, 400, { error: "Please provide a valid email query parameter." });
+    }
+    if (role !== "organiser") {
+      return sendJson(res, 400, { error: "Only role=organiser promotion is supported." });
+    }
+
+    const users = readUsers();
+    const target = users.find((u) => u.email === email);
+    if (!target) {
+      return sendJson(res, 404, { error: `No user found with email ${email}.` });
+    }
+
+    target.role = "organiser";
+    saveUsers(users);
+    saveUserRecord(target);
+    scheduleLobbyBroadcast();
+
+    return sendJson(res, 200, {
+      user: sanitizeUser(target),
+      message: `${target.name} (${target.email}) is now an Organiser.`,
+    });
+  }
+
   // All lobby, challenge, and room endpoints require authentication
   const auth = getAuthenticatedUser(req);
   if (!auth) {
@@ -1513,14 +1780,15 @@ async function handleApiRequest(req, res, pathname) {
       const tr = teamRooms.find((r) => r.id === teamRoomIdParam);
       if (tr) {
         const now = Date.now();
-        if (tf.advanceTeamGameState(tr, now, GAME_TIMING)) {
-          saveTeamRooms(teamRooms);
-          broadcastTeamRoomUpdate(tr, now);
-        } else {
-          writeSseEvent(client, "team_room", {
-            room: tf.sanitizeTeamRoom(tr, currentUser.id, now, GAME_TIMING),
-          });
-        }
+    const timing = getGameTiming();
+    if (tf.advanceTeamGameState(tr, now, timing)) {
+      saveTeamRooms(teamRooms);
+      broadcastTeamRoomUpdate(tr, now);
+    } else {
+      writeSseEvent(client, "team_room", {
+        room: tf.sanitizeTeamRoom(tr, currentUser.id, now, timing, getUsersAvatarMap()),
+      });
+    }
       }
     } else {
       writeSseEvent(client, "lobby", { ts: Date.now() });
@@ -1549,9 +1817,10 @@ async function handleApiRequest(req, res, pathname) {
     }
 
     const teamRooms = readTeamRooms();
+    const timing = getGameTiming();
     let teamRoomsChanged = false;
     for (const tr of teamRooms) {
-      if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, GAME_TIMING)) {
+      if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, timing)) {
         teamRoomsChanged = true;
         if (tr.status === "finished") recordFinishedTeamMatch(tr);
       }
@@ -1571,6 +1840,7 @@ async function handleApiRequest(req, res, pathname) {
         id: u.id,
         name: u.name,
         email: u.email,
+        avatarUrl: u.avatarUrl || null,
         inRoom: activePlayerIds.has(u.id),
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -1601,12 +1871,16 @@ async function handleApiRequest(req, res, pathname) {
         const g = r.game || {};
         return {
           id: r.id,
-          players: r.players.map((p) => ({
-            id: p.id,
-            name: p.name,
-            score: Number((g.scores && g.scores[p.id]) || 0),
-            isBatting: g.phase === "playing" && g.batterId === p.id,
-          })),
+          players: r.players.map((p) => {
+            const u = usersById.get(p.id);
+            return {
+              id: p.id,
+              name: p.name,
+              avatarUrl: u && u.avatarUrl ? u.avatarUrl : null,
+              score: Number((g.scores && g.scores[p.id]) || 0),
+              isBatting: g.phase === "playing" && g.batterId === p.id,
+            };
+          }),
           phase: g.phase || "toss_wait_flip",
           innings: g.innings || 1,
           round: g.round || 0,
@@ -1617,7 +1891,7 @@ async function handleApiRequest(req, res, pathname) {
 
     const rawActiveTeamRoom = getActiveTeamRoomForUser(currentUser.id, teamRooms);
     const activeTeamRoom = rawActiveTeamRoom
-      ? tf.sanitizeTeamRoom(rawActiveTeamRoom, currentUser.id, now, GAME_TIMING)
+      ? tf.sanitizeTeamRoom(rawActiveTeamRoom, currentUser.id, now, timing, getUsersAvatarMap())
       : null;
 
     const openTeamRooms = teamRooms
@@ -1659,17 +1933,544 @@ async function handleApiRequest(req, res, pathname) {
     const teamMatches = matches
       .filter((m) => m.matchType === "team")
       .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+    const tournamentMatches = matches
+      .filter((m) => m.matchType === "tournament")
+      .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
 
     const rankings1v1 = buildPlayerStatsList(matches, "1v1");
-    const topPlayers = rankings1v1.slice(0, 3);
-    const captainStats = buildCaptainStatsList(matches);
+    const usersAvatarMap = getUsersAvatarMap();
+    const attachAvatar = (entry) => ({
+      ...entry,
+      avatarUrl: usersAvatarMap.get(entry.playerId) || null,
+    });
+    const topPlayers = rankings1v1.slice(0, 3).map(attachAvatar);
+    const captainStats = buildCaptainStatsList(matches).map(attachAvatar);
+    const tournamentStats = buildPlayerStatsList(matches, "tournament");
 
     return sendJson(res, 200, {
       topPlayers,
-      rankings: rankings1v1,
+      rankings: rankings1v1.map(attachAvatar),
       matches: oneVOneMatches,
       teamMatches,
+      tournamentMatches,
+      tournamentTopPlayers: tournamentStats.slice(0, 3).map(attachAvatar),
       captainStats,
+    });
+  }
+
+  if (req.method === "GET" && pathname === "/api/history") {
+    const requestUrl = new URL(req.url, `http://${req.headers.host || DEFAULT_HOST_HEADER}`);
+    const filter = (requestUrl.searchParams.get("type") || "all").toLowerCase();
+    const matches = readMatches()
+      .map((m) => ({ ...m, matchType: m.matchType || "1v1" }))
+      .filter((m) => (filter === "all" ? true : m.matchType === filter))
+      .sort((a, b) => (b.matchNumber || 0) - (a.matchNumber || 0));
+    return sendJson(res, 200, { matches });
+  }
+
+  if (req.method === "GET" && pathname === "/api/players") {
+    const now = Date.now();
+    const users = readUsers();
+    const rooms = readRooms();
+    const teamRooms = readTeamRooms();
+
+    const activePlayerIds = new Set();
+    for (const room of rooms) {
+      if (room.status === "active" && Array.isArray(room.players)) {
+        for (const p of room.players) activePlayerIds.add(p.id);
+      }
+    }
+    for (const tr of teamRooms) {
+      if (tr.status === "open" || tr.status === "playing") {
+        for (const p of tf.getAllRoomPlayers(tr)) activePlayerIds.add(p.id);
+      }
+    }
+
+    const players = users
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role === "organiser" ? "organiser" : "player",
+        avatarUrl: u.avatarUrl || null,
+        isOnline: isUserActive(u.id, now),
+        inRoom: activePlayerIds.has(u.id),
+        createdAt: u.createdAt,
+      }))
+      .sort((a, b) => {
+        if (a.role !== b.role) return a.role === "organiser" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+    return sendJson(res, 200, { players });
+  }
+
+  // Organiser-only: permanently delete a player account
+  const deletePlayerMatch = pathname.match(/^\/api\/players\/([^/]+)$/);
+  if (req.method === "DELETE" && deletePlayerMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can delete player accounts." });
+    }
+    const targetId = decodeURIComponent(deletePlayerMatch[1]);
+    if (targetId === currentUser.id) {
+      return sendJson(res, 400, { error: "You cannot delete your own account." });
+    }
+
+    const users = readUsers();
+    const targetIndex = users.findIndex((u) => u.id === targetId);
+    if (targetIndex === -1) {
+      return sendJson(res, 404, { error: "Player account not found." });
+    }
+    const targetUser = users[targetIndex];
+
+    // Clean up active 1v1 rooms, Team Fight rooms, challenges, sessions, presence, and SSE streams
+    closeActiveRoomsForUser(targetUser);
+    const teamRooms = readTeamRooms();
+    let teamChanged = false;
+    for (const tr of teamRooms) {
+      if ((tr.status === "open" || tr.status === "playing") && tf.leaveTeamRoom(tr, targetUser)) {
+        teamChanged = true;
+        broadcastTeamRoomUpdate(tr);
+      }
+    }
+    if (teamChanged) saveTeamRooms(teamRooms);
+    cancelPendingChallengesForUser(targetUser.id);
+
+    const sessions = readSessions();
+    let sessionsChanged = false;
+    for (const [tokenHash, entry] of Object.entries(sessions)) {
+      if (entry && entry.userId === targetUser.id) {
+        delete sessions[tokenHash];
+        sessionsChanged = true;
+      }
+    }
+    if (sessionsChanged) saveSessions(sessions);
+
+    removePresence(targetUser.id);
+    for (const [cid, client] of sseClients.entries()) {
+      if (client.userId === targetUser.id) {
+        try {
+          client.res.end();
+        } catch {
+          // Ignore close failure
+        }
+        sseClients.delete(cid);
+      }
+    }
+
+    users.splice(targetIndex, 1);
+    saveUsers(users);
+    if (db.isEnabled()) {
+      db.deleteUserById(targetUser.id).catch((err) =>
+        console.error("Failed to delete user from Postgres:", err.message)
+      );
+    }
+    scheduleLobbyBroadcast();
+
+    return sendJson(res, 200, {
+      deletedId: targetUser.id,
+      message: `${targetUser.name} has been permanently deleted.`,
+    });
+  }
+
+  // Global live chat endpoints (available to all authenticated users across every screen)
+  if (req.method === "GET" && pathname === "/api/chat") {
+    const avatarMap = getUsersAvatarMap();
+    const messages = globalChatMessages.map((m) => ({
+      ...m,
+      userAvatarUrl: avatarMap.get(m.userId) || null,
+    }));
+    return sendJson(res, 200, { messages });
+  }
+
+  if (req.method === "POST" && pathname === "/api/chat") {
+    const body = await readJsonBody(req);
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) {
+      return sendJson(res, 400, { error: "Message cannot be empty." });
+    }
+    if (text.length > MAX_CHAT_MESSAGE_LEN) {
+      return sendJson(res, 400, {
+        error: `Message must be ${MAX_CHAT_MESSAGE_LEN} characters or fewer.`,
+      });
+    }
+
+    const msg = {
+      id: crypto.randomUUID(),
+      userId: currentUser.id,
+      userName: currentUser.name,
+      userRole: currentUser.role === "organiser" ? "organiser" : "player",
+      userAvatarUrl: currentUser.avatarUrl || null,
+      text,
+      sentAt: new Date().toISOString(),
+    };
+
+    globalChatMessages.push(msg);
+    if (globalChatMessages.length > MAX_GLOBAL_CHAT_MESSAGES) {
+      globalChatMessages.splice(0, globalChatMessages.length - MAX_GLOBAL_CHAT_MESSAGES);
+    }
+
+    broadcastChatMessage(msg);
+    return sendJson(res, 201, { message: msg });
+  }
+
+  // Global App Timer settings (read by all authenticated users, updated by Organisers only)
+  if (req.method === "GET" && pathname === "/api/settings") {
+    const timing = getGameTiming();
+    return sendJson(res, 200, {
+      selectionTimerSec: timing.selectionTimerSec,
+      warningSec: FIXED_WARNING_MS / 1000,
+      presets: ALLOWED_TIMER_PRESETS_SEC,
+    });
+  }
+
+  if (req.method === "POST" && pathname === "/api/settings/timer") {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can update the global App Timer." });
+    }
+    const body = await readJsonBody(req);
+    const nextSec = Number(body.selectionTimerSec);
+    if (!ALLOWED_TIMER_PRESETS_SEC.includes(nextSec)) {
+      return sendJson(res, 400, {
+        error: `Timer must be one of: ${ALLOWED_TIMER_PRESETS_SEC.join(", ")} seconds.`,
+      });
+    }
+    store.settings = { ...(store.settings || {}), selectionTimerSec: nextSec };
+    flushKey("settings");
+    if (db.isEnabled()) {
+      db.upsertSetting("selectionTimerSec", nextSec).catch((err) =>
+        console.error("Failed to save setting to Postgres:", err.message)
+      );
+    }
+    broadcastSettingsUpdate();
+    const timing = getGameTiming();
+    return sendJson(res, 200, {
+      selectionTimerSec: timing.selectionTimerSec,
+      warningSec: FIXED_WARNING_MS / 1000,
+      presets: ALLOWED_TIMER_PRESETS_SEC,
+      message: `Global App Timer set to ${nextSec} sec (3s warning & result display fixed).`,
+    });
+  }
+
+  if (req.method === "GET" && pathname === "/api/profile") {
+    return sendJson(res, 200, { user: sanitizeUser(currentUser) });
+  }
+
+  if (req.method === "POST" && pathname === "/api/profile") {
+    const body = await readJsonBody(req);
+    const users = readUsers();
+    const target = users.find((u) => u.id === currentUser.id);
+    if (!target) {
+      return sendJson(res, 404, { error: "User not found." });
+    }
+
+    const currentRole = target.role === "organiser" ? "organiser" : "player";
+    if (body.role !== undefined && body.role !== currentRole) {
+      return sendJson(res, 403, { error: "You cannot change your own role." });
+    }
+
+    if (body.avatarUrl !== undefined) {
+      if (body.avatarUrl === null || body.avatarUrl === "") {
+        target.avatarUrl = null;
+      } else if (
+        typeof body.avatarUrl === "string" &&
+        body.avatarUrl.length <= MAX_AVATAR_LEN &&
+        AVATAR_DATA_RE.test(body.avatarUrl)
+      ) {
+        target.avatarUrl = body.avatarUrl;
+      } else {
+        return sendJson(res, 400, { error: "Invalid profile image (must be PNG/JPG/WebP/GIF under 200KB)." });
+      }
+      saveUsers(users);
+      saveUserRecord(target);
+      scheduleLobbyBroadcast();
+      // Push updated avatar immediately to any live 1v1 or Team Fight room containing this user
+      const nowTs = Date.now();
+      for (const room of readRooms()) {
+        if (room.status === "active" && room.players.some((p) => p.id === target.id)) {
+          broadcastRoomUpdate(room, nowTs);
+        }
+      }
+      for (const tr of readTeamRooms()) {
+        if ((tr.status === "open" || tr.status === "playing") && tf.findUserSlot(tr, target.id)) {
+          broadcastTeamRoomUpdate(tr, nowTs);
+        }
+      }
+    }
+
+    return sendJson(res, 200, {
+      user: sanitizeUser(target),
+      message:
+        body.avatarUrl === null || body.avatarUrl === ""
+          ? "Profile photo removed."
+          : "Profile photo updated.",
+    });
+  }
+
+  // Tournament endpoints
+  if (req.method === "GET" && pathname === "/api/tournaments") {
+    const tournaments = [...readTournaments()].sort(
+      (a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)
+    );
+    const allUsers = readUsers().map((u) => ({
+      id: u.id,
+      name: u.name,
+      role: u.role === "organiser" ? "organiser" : "player",
+      avatarUrl: u.avatarUrl || null,
+    }));
+    return sendJson(res, 200, { tournaments, users: allUsers });
+  }
+
+  if (req.method === "POST" && pathname === "/api/tournaments") {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can create tournaments." });
+    }
+    const body = await readJsonBody(req);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const format = body.format === "team" ? "team" : "1v1";
+    if (name.length < 3 || name.length > 48) {
+      return sendJson(res, 400, { error: "Tournament name must be 3–48 characters." });
+    }
+
+    const tournament = {
+      id: crypto.randomUUID(),
+      name,
+      format,
+      organiserId: currentUser.id,
+      organiserName: currentUser.name,
+      status: "active",
+      matches: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    const tournaments = readTournaments();
+    tournaments.unshift(tournament);
+    saveTournaments(tournaments);
+    persistTournament(tournament);
+    return sendJson(res, 201, { tournament });
+  }
+
+  const tournScheduleMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/matches$/);
+  if (req.method === "POST" && tournScheduleMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can schedule tournament matches." });
+    }
+    const tournamentId = decodeURIComponent(tournScheduleMatch[1]);
+    const tournaments = readTournaments();
+    const tournament = tournaments.find((t) => t.id === tournamentId);
+    if (!tournament) {
+      return sendJson(res, 404, { error: "Tournament not found." });
+    }
+    if (tournament.organiserId !== currentUser.id) {
+      return sendJson(res, 403, { error: "Only this tournament's organiser can schedule matches." });
+    }
+
+    const body = await readJsonBody(req);
+    const format = body.format === "team" ? "team" : tournament.format === "team" ? "team" : "1v1";
+    const label =
+      typeof body.label === "string" && body.label.trim()
+        ? body.label.trim().slice(0, 40)
+        : `Match ${(tournament.matches || []).length + 1}`;
+    const scheduledFor =
+      typeof body.scheduledFor === "string" ? body.scheduledFor.trim().slice(0, 40) : "";
+
+    let sideA;
+    let sideB;
+    if (format === "1v1") {
+      const users = readUsers();
+      const uA = users.find((u) => u.id === body.sideAId);
+      const uB = users.find((u) => u.id === body.sideBId);
+      if (!uA || !uB) {
+        return sendJson(res, 400, { error: "Select two registered players for a 1v1 match." });
+      }
+      if (uA.id === uB.id) {
+        return sendJson(res, 400, { error: "Please select two different players." });
+      }
+      sideA = { id: uA.id, name: uA.name };
+      sideB = { id: uB.id, name: uB.name };
+    } else {
+      const nameA = typeof body.sideAName === "string" ? body.sideAName.trim().slice(0, 24) : "";
+      const nameB = typeof body.sideBName === "string" ? body.sideBName.trim().slice(0, 24) : "";
+      if (nameA.length < 2 || nameB.length < 2) {
+        return sendJson(res, 400, { error: "Enter names for both teams (min 2 chars)." });
+      }
+      sideA = { id: null, name: nameA };
+      sideB = { id: null, name: nameB };
+    }
+
+    const scheduledMatch = {
+      id: crypto.randomUUID(),
+      label,
+      format,
+      sideA,
+      sideB,
+      scheduledFor,
+      status: "scheduled",
+      roomId: null,
+      matchNumber: null,
+      winnerName: null,
+      scoreSummary: null,
+    };
+    tournament.matches.push(scheduledMatch);
+    saveTournaments(tournaments);
+    persistTournament(tournament);
+    return sendJson(res, 201, { tournament, match: scheduledMatch });
+  }
+
+  const tournStartMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/matches\/([^/]+)\/start$/);
+  if (req.method === "POST" && tournStartMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can start scheduled matches." });
+    }
+    const tournamentId = decodeURIComponent(tournStartMatch[1]);
+    const matchId = decodeURIComponent(tournStartMatch[2]);
+    const tournaments = readTournaments();
+    const tournament = tournaments.find((t) => t.id === tournamentId);
+    if (!tournament) return sendJson(res, 404, { error: "Tournament not found." });
+    if (tournament.organiserId !== currentUser.id) {
+      return sendJson(res, 403, { error: "Only this tournament's organiser can start matches." });
+    }
+    const scheduled = tournament.matches.find((m) => m.id === matchId);
+    if (!scheduled) return sendJson(res, 404, { error: "Scheduled match not found." });
+    if (scheduled.status !== "scheduled") {
+      return sendJson(res, 409, { error: `Match is already ${scheduled.status}.` });
+    }
+
+    const nowIso = new Date().toISOString();
+    const tournamentMeta = {
+      tournamentId: tournament.id,
+      tournamentName: tournament.name,
+      scheduledMatchId: scheduled.id,
+      label: scheduled.label,
+    };
+
+    if (scheduled.format === "team") {
+      const teamRooms = readTeamRooms();
+      const teamRoom = tf.createTeamRoom({
+        creator: currentUser,
+        teamAName: scheduled.sideA.name,
+        teamBName: scheduled.sideB.name,
+      });
+      teamRoom.tournamentMeta = tournamentMeta;
+      teamRooms.push(teamRoom);
+      saveTeamRooms(teamRooms);
+      scheduled.status = "live";
+      scheduled.roomId = teamRoom.id;
+      saveTournaments(tournaments);
+      persistTournament(tournament);
+      return sendJson(res, 201, {
+        kind: "team",
+        room: tf.sanitizeTeamRoom(teamRoom, currentUser.id, Date.now(), getGameTiming(), getUsersAvatarMap()),
+        tournament,
+      });
+    }
+
+    const rooms = readRooms();
+    const players = [
+      { id: scheduled.sideA.id, name: scheduled.sideA.name },
+      { id: scheduled.sideB.id, name: scheduled.sideB.name },
+    ];
+    const room = {
+      id: crypto.randomUUID(),
+      players,
+      status: "active",
+      createdAt: nowIso,
+      closedAt: null,
+      closedBy: null,
+      closeReason: null,
+      tournamentMeta,
+      game: createInitialGame(players),
+    };
+    rooms.push(room);
+    saveRooms(rooms);
+    scheduled.status = "live";
+    scheduled.roomId = room.id;
+    saveTournaments(tournaments);
+    persistTournament(tournament);
+    return sendJson(res, 201, {
+      kind: "1v1",
+      room: sanitizeRoomForUser(room, currentUser.id),
+      tournament,
+    });
+  }
+
+  const tournCancelMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/matches\/([^/]+)\/cancel$/);
+  if (req.method === "POST" && tournCancelMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can cancel tournament matches." });
+    }
+    const tournamentId = decodeURIComponent(tournCancelMatch[1]);
+    const matchId = decodeURIComponent(tournCancelMatch[2]);
+    const tournaments = readTournaments();
+    const tournament = tournaments.find((t) => t.id === tournamentId);
+    if (!tournament) return sendJson(res, 404, { error: "Tournament not found." });
+    const scheduled = tournament.matches.find((m) => m.id === matchId);
+    if (!scheduled) return sendJson(res, 404, { error: "Scheduled match not found." });
+    if (scheduled.status === "completed") {
+      return sendJson(res, 409, { error: "Completed matches cannot be cancelled." });
+    }
+
+    const body = await readJsonBody(req);
+    const reason =
+      typeof body.reason === "string" && body.reason.trim()
+        ? body.reason.trim().slice(0, 80)
+        : `Cancelled by Organiser ${currentUser.name}`;
+
+    // Also close linked live room if one exists
+    if (scheduled.status === "live" && scheduled.roomId) {
+      if (scheduled.format === "team") {
+        const teamRooms = readTeamRooms();
+        const tr = teamRooms.find((r) => r.id === scheduled.roomId);
+        if (tr && (tr.status === "open" || tr.status === "playing")) {
+          tr.status = "closed";
+          tr.closedAt = new Date().toISOString();
+          tr.closedBy = currentUser.name;
+          tr.closeReason = reason;
+          saveTeamRooms(teamRooms);
+          broadcastTeamRoomUpdate(tr);
+        }
+      } else {
+        const rooms = readRooms();
+        const rm = rooms.find((r) => r.id === scheduled.roomId);
+        if (rm && rm.status === "active") {
+          rm.status = "closed";
+          rm.closedAt = new Date().toISOString();
+          rm.closedBy = currentUser.name;
+          rm.closeReason = reason;
+          saveRooms(rooms);
+          broadcastRoomUpdate(rm);
+        }
+      }
+    }
+
+    scheduled.status = "cancelled";
+    scheduled.winnerName = "Cancelled";
+    scheduled.scoreSummary = "Cancelled";
+    saveTournaments(tournaments);
+    persistTournament(tournament);
+    return sendJson(res, 200, { tournament, match: scheduled, message: "Tournament match cancelled." });
+  }
+
+  const tournCompleteMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/complete$/);
+  if (req.method === "POST" && tournCompleteMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can mark a tournament as completed." });
+    }
+    const tournamentId = decodeURIComponent(tournCompleteMatch[1]);
+    const tournaments = readTournaments();
+    const tournament = tournaments.find((t) => t.id === tournamentId);
+    if (!tournament) return sendJson(res, 404, { error: "Tournament not found." });
+    if (tournament.status === "completed") {
+      return sendJson(res, 409, { error: "Tournament is already marked as completed." });
+    }
+    tournament.status = "completed";
+    tournament.completedAt = new Date().toISOString();
+    tournament.completedBy = currentUser.name;
+    saveTournaments(tournaments);
+    persistTournament(tournament);
+    return sendJson(res, 200, {
+      tournament,
+      message: `${tournament.name} marked as completed.`,
     });
   }
 
@@ -1699,7 +2500,11 @@ async function handleApiRequest(req, res, pathname) {
 
   if (req.method === "GET" && pathname === "/api/mystats") {
     const matches = readMatches();
-    const playerRuns = getCachedRankings();
+    const usersAvatarMap = getUsersAvatarMap();
+    const playerRuns = getCachedRankings().map((entry) => ({
+      ...entry,
+      avatarUrl: usersAvatarMap.get(entry.playerId) || null,
+    }));
     const captainStats = buildCaptainStatsList(matches);
     const myCaptainStats = captainStats.find((c) => c.playerId === currentUser.id) || null;
     const mySummary = playerRuns.find((entry) => entry.playerId === currentUser.id) || {
@@ -1954,7 +2759,7 @@ async function handleApiRequest(req, res, pathname) {
   }
 
   const gameActionMatch = pathname.match(
-    /^\/api\/rooms\/([^/]+)\/game\/(flip|call|choose|ready|pick|rematch)$/
+    /^\/api\/rooms\/([^/]+)\/game\/(flip|call|choose|ready|ball-ready|pick|rematch)$/
   );
   if (req.method === "POST" && gameActionMatch) {
     const roomId = decodeURIComponent(gameActionMatch[1]);
@@ -2075,6 +2880,30 @@ async function handleApiRequest(req, res, pathname) {
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
 
+    if (action === "ball-ready") {
+      if (game.phase !== "playing" || game.roundPhase !== "picking") {
+        return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
+      }
+      if (!Array.isArray(game.ballReadyIds)) game.ballReadyIds = [];
+      if (!game.ballReadyIds.includes(currentUser.id)) {
+        game.ballReadyIds.push(currentUser.id);
+      }
+      const bothReady = room.players.every((p) => game.ballReadyIds.includes(p.id));
+      if (bothReady && game.selectionSyncAt && now < game.selectionSyncAt) {
+        const timing = getGameTiming();
+        game.selectionSyncAt = now;
+        game.roundStartedAt = now;
+        game.roundPickDeadlineAt = now + timing.pickWindowMs;
+        game.selectionDeadlineAt = game.roundPickDeadlineAt;
+        game.roundEndsAt = now + timing.roundDurationMs;
+        saveRooms(rooms);
+        broadcastRoomUpdate(room, now);
+      } else {
+        saveRooms(rooms);
+      }
+      return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
+    }
+
     if (action === "pick") {
       const body = await readJsonBody(req);
       const number = Number(body.number);
@@ -2113,6 +2942,9 @@ async function handleApiRequest(req, res, pathname) {
     }
 
     if (action === "rematch") {
+      if (room.tournamentMeta) {
+        return sendJson(res, 403, { error: "Tournament matches cannot be replayed directly." });
+      }
       if (game.phase !== "finished") {
         return sendJson(res, 409, { error: "Match is not finished yet." });
       }
@@ -2160,6 +2992,90 @@ async function handleApiRequest(req, res, pathname) {
     });
   }
 
+  // Organiser administrative controls for 1v1 matches
+  const roomAdminCancelMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/admin\/cancel$/);
+  if (req.method === "POST" && roomAdminCancelMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can cancel a match." });
+    }
+    const roomId = decodeURIComponent(roomAdminCancelMatch[1]);
+    const body = await readJsonBody(req);
+    const rooms = readRooms();
+    const room = rooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Battle room not found." });
+    }
+    if (room.status !== "active") {
+      return sendJson(res, 409, { error: "Match is already closed." });
+    }
+    const reason =
+      typeof body.reason === "string" && body.reason.trim()
+        ? body.reason.trim().slice(0, 120)
+        : `Cancelled by Organiser ${currentUser.name}.`;
+    room.status = "closed";
+    room.closedAt = new Date().toISOString();
+    room.closedBy = currentUser.name;
+    room.closeReason = reason;
+    markTournamentMatchCancelled(room, reason);
+    saveRooms(rooms);
+    const now = Date.now();
+    broadcastRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: sanitizeRoomForUser(room, currentUser.id, now),
+      message: "Match cancelled.",
+    });
+  }
+
+  const roomAdminDecideMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/admin\/decide$/);
+  if (req.method === "POST" && roomAdminDecideMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can declare a match result." });
+    }
+    const roomId = decodeURIComponent(roomAdminDecideMatch[1]);
+    const body = await readJsonBody(req);
+    const rooms = readRooms();
+    const room = rooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Battle room not found." });
+    }
+    if (room.status !== "active") {
+      return sendJson(res, 409, { error: "Cannot decide a closed match." });
+    }
+    if (!room.game) {
+      room.game = createInitialGame(room.players);
+    }
+    if (room.game.phase === "finished") {
+      return sendJson(res, 409, { error: "Match result has already been decided." });
+    }
+
+    const winnerId = body.winnerId === null || body.winnerId === "" ? null : String(body.winnerId);
+    let winnerPlayer = null;
+    if (winnerId !== null) {
+      winnerPlayer = room.players.find((p) => p.id === winnerId) || null;
+      if (!winnerPlayer) {
+        return sendJson(res, 400, { error: "Winner must be one of the match players or Tie." });
+      }
+    }
+
+    const customReason = typeof body.reason === "string" ? body.reason.trim().slice(0, 120) : "";
+    room.game.phase = "finished";
+    room.game.winnerId = winnerPlayer ? winnerPlayer.id : null;
+    room.game.winReason = customReason
+      ? `${customReason} (Declared by Organiser ${currentUser.name})`
+      : winnerPlayer
+      ? `${winnerPlayer.name} declared winner by Organiser ${currentUser.name}.`
+      : `Match declared a Tie by Organiser ${currentUser.name}.`;
+    room.game.rematchPlayerIds = [];
+    recordFinishedMatch(room);
+    saveRooms(rooms);
+    const now = Date.now();
+    broadcastRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: sanitizeRoomForUser(room, currentUser.id, now),
+      message: "Match result declared.",
+    });
+  }
+
   // Team Fight endpoints
   if (req.method === "POST" && pathname === "/api/team-rooms") {
     const body = await readJsonBody(req);
@@ -2177,7 +3093,7 @@ async function handleApiRequest(req, res, pathname) {
     saveTeamRooms(teamRooms);
     const now = Date.now();
     return sendJson(res, 201, {
-      room: tf.sanitizeTeamRoom(newRoom, currentUser.id, now, GAME_TIMING),
+      room: tf.sanitizeTeamRoom(newRoom, currentUser.id, now, getGameTiming(), getUsersAvatarMap()),
     });
   }
 
@@ -2190,12 +3106,13 @@ async function handleApiRequest(req, res, pathname) {
       return sendJson(res, 404, { error: "Team Fight room not found." });
     }
     const now = Date.now();
-    if (tf.advanceTeamGameState(room, now, GAME_TIMING)) {
+    const timing = getGameTiming();
+    if (tf.advanceTeamGameState(room, now, timing)) {
       if (room.status === "finished") recordFinishedTeamMatch(room);
       saveTeamRooms(teamRooms);
     }
     return sendJson(res, 200, {
-      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, timing, getUsersAvatarMap()),
     });
   }
 
@@ -2222,7 +3139,7 @@ async function handleApiRequest(req, res, pathname) {
     const now = Date.now();
     broadcastTeamRoomUpdate(room, now);
     return sendJson(res, 200, {
-      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, getGameTiming(), getUsersAvatarMap()),
     });
   }
 
@@ -2260,7 +3177,7 @@ async function handleApiRequest(req, res, pathname) {
     }
     return sendJson(res, 200, {
       message: `Invited ${targetUser.name} to ${room.teams[0].name} vs ${room.teams[1].name}.`,
-      room: tf.sanitizeTeamRoom(room, currentUser.id, Date.now(), GAME_TIMING),
+      room: tf.sanitizeTeamRoom(room, currentUser.id, Date.now(), getGameTiming(), getUsersAvatarMap()),
     });
   }
 
@@ -2289,7 +3206,7 @@ async function handleApiRequest(req, res, pathname) {
     const now = Date.now();
     broadcastTeamRoomUpdate(room, now);
     return sendJson(res, 200, {
-      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, getGameTiming(), getUsersAvatarMap()),
     });
   }
 
@@ -2309,17 +3226,17 @@ async function handleApiRequest(req, res, pathname) {
     const now = Date.now();
     broadcastTeamRoomUpdate(room, now);
     return sendJson(res, 200, {
-      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, getGameTiming(), getUsersAvatarMap()),
     });
   }
 
   const teamGameActionMatch = pathname.match(
-    /^\/api\/team-rooms\/([^/]+)\/game\/(flip|call|choose|pick|select-batter|select-bowler|respond-bowler)$/
+    /^\/api\/team-rooms\/([^/]+)\/game\/(flip|call|choose|ball-ready|pick|select-batter|select-bowler|respond-bowler)$/
   );
   if (req.method === "POST" && teamGameActionMatch) {
     const roomId = decodeURIComponent(teamGameActionMatch[1]);
     const action = teamGameActionMatch[2];
-    const body = action === "flip" ? {} : await readJsonBody(req);
+    const body = action === "flip" || action === "ball-ready" ? {} : await readJsonBody(req);
     const teamRooms = readTeamRooms();
     const room = teamRooms.find((r) => r.id === roomId);
     if (!room) {
@@ -2329,12 +3246,130 @@ async function handleApiRequest(req, res, pathname) {
       return sendJson(res, 403, { error: "Spectators cannot perform match actions." });
     }
     const now = Date.now();
-    tf.handleTeamGameAction(room, currentUser, action, body, now, GAME_TIMING);
+    const timing = getGameTiming();
+    tf.handleTeamGameAction(room, currentUser, action, body, now, timing);
     if (room.status === "finished") recordFinishedTeamMatch(room);
     saveTeamRooms(teamRooms);
     broadcastTeamRoomUpdate(room, now);
     return sendJson(res, 200, {
-      room: tf.sanitizeTeamRoom(room, currentUser.id, now, GAME_TIMING),
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, timing, getUsersAvatarMap()),
+    });
+  }
+
+  // Organiser administrative controls for Team Fight matches
+  const teamAdminCancelMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/admin\/cancel$/);
+  if (req.method === "POST" && teamAdminCancelMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can cancel a Team Fight match." });
+    }
+    const roomId = decodeURIComponent(teamAdminCancelMatch[1]);
+    const body = await readJsonBody(req);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    if (room.status === "closed" || room.status === "finished") {
+      return sendJson(res, 409, { error: "Team Fight room is already closed or finished." });
+    }
+    const reason =
+      typeof body.reason === "string" && body.reason.trim()
+        ? body.reason.trim().slice(0, 120)
+        : `Cancelled by Organiser ${currentUser.name}.`;
+    room.status = "closed";
+    room.closedAt = new Date().toISOString();
+    room.closedBy = currentUser.name;
+    room.closeReason = reason;
+    markTournamentMatchCancelled(room, reason);
+    saveTeamRooms(teamRooms);
+    const now = Date.now();
+    broadcastTeamRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, getGameTiming(), getUsersAvatarMap()),
+      message: "Team Fight match cancelled.",
+    });
+  }
+
+  const teamAdminDecideMatch = pathname.match(/^\/api\/team-rooms\/([^/]+)\/admin\/decide$/);
+  if (req.method === "POST" && teamAdminDecideMatch) {
+    if ((currentUser.role || "player") !== "organiser") {
+      return sendJson(res, 403, { error: "Only Organisers can declare a Team Fight match result." });
+    }
+    const roomId = decodeURIComponent(teamAdminDecideMatch[1]);
+    const body = await readJsonBody(req);
+    const teamRooms = readTeamRooms();
+    const room = teamRooms.find((r) => r.id === roomId);
+    if (!room) {
+      return sendJson(res, 404, { error: "Team Fight room not found." });
+    }
+    if (room.status === "closed" || room.status === "finished") {
+      return sendJson(res, 409, { error: "Team Fight match is already closed or finished." });
+    }
+
+    const winnerTeamId =
+      body.winnerTeamId === null || body.winnerTeamId === "" ? null : String(body.winnerTeamId);
+    let winnerTeam = null;
+    if (winnerTeamId !== null) {
+      winnerTeam = room.teams.find((t) => t.id === winnerTeamId) || null;
+      if (!winnerTeam) {
+        return sendJson(res, 400, { error: "Winner team must be teamA, teamB, or Tie." });
+      }
+    }
+
+    if (!room.game) {
+      const capA = tf.getTeamCaptain(room.teams[0]);
+      const capB = tf.getTeamCaptain(room.teams[1]);
+      const playerStats = {};
+      for (const t of room.teams) {
+        const cap = tf.getTeamCaptain(t);
+        for (const p of (t.slots || []).filter(Boolean)) {
+          playerStats[p.id] = {
+            id: p.id,
+            name: p.name,
+            teamId: t.id,
+            isCaptain: Boolean(cap && cap.id === p.id),
+            runs: 0,
+            ballsFaced: 0,
+            out: false,
+            ballsBowled: 0,
+            runsConceded: 0,
+            wickets: 0,
+          };
+        }
+      }
+      room.game = {
+        phase: "finished",
+        captainIds: {
+          teamA: capA ? capA.id : null,
+          teamB: capB ? capB.id : null,
+        },
+        innings: 1,
+        inningsBalls: 0,
+        round: 0,
+        playerStats,
+        ballLog: [],
+        ballHistory: [],
+      };
+    }
+
+    const customReason = typeof body.reason === "string" ? body.reason.trim().slice(0, 120) : "";
+    room.status = "finished";
+    room.closedAt = new Date().toISOString();
+    room.game.phase = "finished";
+    room.game.winnerTeamId = winnerTeam ? winnerTeam.id : null;
+    room.game.winnerTeamName = winnerTeam ? winnerTeam.name : null;
+    room.game.winReason = customReason
+      ? `${customReason} (Declared by Organiser ${currentUser.name})`
+      : winnerTeam
+      ? `${winnerTeam.name} declared winner by Organiser ${currentUser.name}.`
+      : `Match declared a Tie by Organiser ${currentUser.name}.`;
+    recordFinishedTeamMatch(room);
+    saveTeamRooms(teamRooms);
+    const now = Date.now();
+    broadcastTeamRoomUpdate(room, now);
+    return sendJson(res, 200, {
+      room: tf.sanitizeTeamRoom(room, currentUser.id, now, getGameTiming(), getUsersAvatarMap()),
+      message: "Team Fight match result declared.",
     });
   }
 
@@ -2388,9 +3423,10 @@ function runGameTick() {
   }
 
   const teamRooms = readTeamRooms();
+  const timing = getGameTiming();
   let anyTeamChanged = false;
   for (const tr of teamRooms) {
-    if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, GAME_TIMING)) {
+    if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, timing)) {
       if (tr.status === "finished") recordFinishedTeamMatch(tr);
       anyTeamChanged = true;
       broadcastTeamRoomUpdate(tr, now);
@@ -2498,6 +3534,9 @@ async function startApp() {
     store.users = durable.users;
     store.sessions = durable.sessions;
     store.matches = durable.matches;
+    store.tournaments = Array.isArray(durable.tournaments) ? durable.tournaments : [];
+    store.settings =
+      durable.settings && typeof durable.settings === "object" ? durable.settings : {};
     const loadedChallenges = readJsonFile(CHALLENGES_FILE, []);
     const loadedRooms = readJsonFile(ROOMS_FILE, []);
     const loadedTeamRooms = readJsonFile(TEAM_ROOMS_FILE, []);

@@ -18,6 +18,8 @@ const logoutBtn = document.getElementById("logout-btn");
 const userAvatar = document.getElementById("user-avatar");
 const userName = document.getElementById("user-name");
 const userEmail = document.getElementById("user-email");
+const userRolePill = document.getElementById("user-role-pill");
+const headerProfileBtn = document.getElementById("header-profile-btn");
 
 // Global nav & pages
 const navButtons = Array.from(document.querySelectorAll(".nav-btn"));
@@ -25,8 +27,56 @@ const navInviteBadge = document.getElementById("nav-invite-badge");
 const pageHome = document.getElementById("page-home");
 const pageChallenge = document.getElementById("page-challenge");
 const pageRecords = document.getElementById("page-records");
-const pageMystats = document.getElementById("page-mystats");
+const pagePlayers = document.getElementById("page-players");
+const pageProfile = document.getElementById("page-profile");
 const goChallengeBtn = document.getElementById("go-challenge-btn");
+
+// Players directory
+const playersCount = document.getElementById("players-count");
+const playersFilterButtons = Array.from(document.querySelectorAll(".players-filter-pill"));
+const playersDirectoryList = document.getElementById("players-directory-list");
+const emptyPlayersDirectory = document.getElementById("empty-players-directory");
+
+// Merged History tab inside Records
+const historyFilterButtons = Array.from(document.querySelectorAll(".filter-pill:not(.players-filter-pill)"));
+const allHistoryList = document.getElementById("all-history-list");
+const emptyAllHistory = document.getElementById("empty-all-history");
+
+// Profile tab (read-only details card + photo)
+const profileTabAccount = document.getElementById("profile-tab-account");
+const profileTabStats = document.getElementById("profile-tab-stats");
+const profilePanelAccount = document.getElementById("profile-panel-account");
+const profilePanelStats = document.getElementById("profile-panel-stats");
+const profileAvatarPreview = document.getElementById("profile-avatar-preview");
+const avatarFileInput = document.getElementById("avatar-file-input");
+const avatarRemoveBtn = document.getElementById("avatar-remove-btn");
+const profileAlert = document.getElementById("profile-alert");
+const profileNameDisplay = document.getElementById("profile-name-display");
+const profileEmailDisplay = document.getElementById("profile-email-display");
+const profileRoleBadge = document.getElementById("profile-role-badge");
+const organiserTimerCard = document.getElementById("organiser-timer-card");
+const timerPresetButtons = Array.from(document.querySelectorAll(".timer-preset-btn"));
+const timerSettingsStatus = document.getElementById("timer-settings-status");
+
+// Organiser match controls (1v1 bar + shared modal)
+const soloAdminBar = document.getElementById("solo-admin-bar");
+const soloAdminDecideBtn = document.getElementById("solo-admin-decide-btn");
+const soloAdminCancelBtn = document.getElementById("solo-admin-cancel-btn");
+const adminDecideModal = document.getElementById("admin-decide-modal");
+const adminModalTitle = document.getElementById("admin-modal-title");
+const adminModalClose = document.getElementById("admin-modal-close");
+const adminModalDesc = document.getElementById("admin-modal-desc");
+const adminModalOptions = document.getElementById("admin-modal-options");
+const adminModalReason = document.getElementById("admin-modal-reason");
+const adminModalActions = document.getElementById("admin-modal-actions");
+
+// 1v1 hero duel cards
+const soloDuelBatterAvatar = document.getElementById("solo-duel-batter-avatar");
+const soloDuelBatter = document.getElementById("solo-duel-batter");
+const soloDuelBatterState = document.getElementById("solo-duel-batter-state");
+const soloDuelBowlerAvatar = document.getElementById("solo-duel-bowler-avatar");
+const soloDuelBowler = document.getElementById("solo-duel-bowler");
+const soloDuelBowlerState = document.getElementById("solo-duel-bowler-state");
 
 // Invites & Home (Live Matches)
 const invitesSection = document.getElementById("invites-section");
@@ -44,8 +94,18 @@ const emptyUsers = document.getElementById("empty-users");
 // Records
 const recordsTab1v1 = document.getElementById("records-tab-1v1");
 const recordsTabTeam = document.getElementById("records-tab-team");
+const recordsTabTournament = document.getElementById("records-tab-tournament");
+const recordsTabAll = document.getElementById("records-tab-all");
 const recordsPanel1v1 = document.getElementById("records-panel-1v1");
 const recordsPanelTeam = document.getElementById("records-panel-team");
+const recordsPanelTournament = document.getElementById("records-panel-tournament");
+const recordsPanelAll = document.getElementById("records-panel-all");
+const tournamentTopGrid = document.getElementById("tournament-top-grid");
+const emptyTournamentTop = document.getElementById("empty-tournament-top");
+const tournamentHistoryCount = document.getElementById("tournament-history-count");
+const tournamentHistoryTableWrap = document.getElementById("tournament-history-table-wrap");
+const tournamentRecordsHistoryBody = document.getElementById("tournament-records-history-body");
+const emptyTournamentRecordsHistory = document.getElementById("empty-tournament-records-history");
 const topPlayersGrid = document.getElementById("top-players-grid");
 const emptyTopPlayers = document.getElementById("empty-top-players");
 const historyCount = document.getElementById("history-count");
@@ -130,6 +190,7 @@ const defaultsOpp = document.getElementById("defaults-opp");
 const timerLabel = document.getElementById("timer-label");
 const timerValue = document.getElementById("timer-value");
 const timerBar = document.getElementById("timer-bar");
+const timerLockMarker = document.getElementById("timer-lock-marker");
 
 const revealPanel = document.getElementById("reveal-panel");
 const revealWhoMe = document.getElementById("reveal-who-me");
@@ -209,6 +270,172 @@ function switchTab(mode) {
   clearBanner(alertBox);
 }
 
+let currentHistoryFilter = "all";
+let currentRecordsMode = "1v1";
+let currentPlayersFilter = "all";
+let latestDirectoryPlayers = [];
+let globalSelectionTimerSec = 10;
+let lastAckedSoloRoundKey = "";
+
+function renderTimerPresetButtons() {
+  if (!organiserTimerCard) return;
+  organiserTimerCard.hidden = !isOrganiserUser();
+  timerPresetButtons.forEach((btn) => {
+    const sec = Number(btn.dataset.sec);
+    btn.classList.toggle("is-active", sec === globalSelectionTimerSec);
+  });
+}
+
+async function refreshGlobalSettings() {
+  if (!currentUser) return;
+  try {
+    const res = await apiRequest("/api/settings");
+    if (Number.isFinite(Number(res.selectionTimerSec))) {
+      globalSelectionTimerSec = Number(res.selectionTimerSec);
+      renderTimerPresetButtons();
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
+function renderAvatarElement(el, user) {
+  if (!el) return;
+  el.textContent = "";
+  if (user && user.avatarUrl) {
+    const img = document.createElement("img");
+    img.src = user.avatarUrl;
+    img.alt = user.name || "Avatar";
+    el.appendChild(img);
+  } else {
+    el.textContent = getInitial(user && user.name);
+  }
+}
+
+function isOrganiserUser(user = currentUser) {
+  return Boolean(user && user.role === "organiser");
+}
+
+function updateUserChrome(user) {
+  if (!user) return;
+  currentUser = user;
+  renderAvatarElement(userAvatar, user);
+  userName.textContent = user.name;
+  userEmail.textContent = user.email;
+  const isOrg = isOrganiserUser(user);
+  userRolePill.textContent = isOrg ? "Organiser" : "Player";
+  userRolePill.classList.toggle("is-organiser", isOrg);
+
+  renderAvatarElement(profileAvatarPreview, user);
+  avatarRemoveBtn.hidden = !user.avatarUrl;
+  profileNameDisplay.textContent = user.name || "-";
+  profileEmailDisplay.textContent = user.email || "-";
+  profileRoleBadge.textContent = isOrg ? "Organiser" : "Player";
+  profileRoleBadge.classList.toggle("is-organiser", isOrg);
+  renderTimerPresetButtons();
+  if (window.TournamentsUI) window.TournamentsUI.render();
+}
+
+function openConfirmModal({ title, description, confirmLabel, isDanger = false, onConfirm }) {
+  adminModalTitle.textContent = title || "Confirm Action";
+  adminModalDesc.textContent = description || "Are you sure?";
+  adminModalOptions.textContent = "";
+  adminModalReason.value = "";
+  adminModalReason.parentElement.hidden = true;
+  adminModalActions.textContent = "";
+
+  const cancelBtn = createButton("Cancel", "btn-secondary btn-sm", closeAdminModal);
+  const confirmBtn = createButton(
+    confirmLabel || "Confirm",
+    isDanger ? "btn-primary btn-sm btn-danger-outline" : "btn-primary btn-sm",
+    async () => {
+      confirmBtn.disabled = true;
+      try {
+        await onConfirm();
+        closeAdminModal();
+      } catch (err) {
+        confirmBtn.disabled = false;
+        setBanner(currentRoomId ? roomAlert : lobbyAlert, err.message, "error");
+      }
+    }
+  );
+  adminModalActions.append(cancelBtn, confirmBtn);
+  adminDecideModal.hidden = false;
+}
+
+function closeAdminModal() {
+  adminDecideModal.hidden = true;
+  adminModalOptions.textContent = "";
+  adminModalActions.textContent = "";
+  adminModalReason.value = "";
+  adminModalReason.parentElement.hidden = false;
+}
+
+function openAdminCancelModal({ title, description, onConfirm }) {
+  adminModalTitle.textContent = title || "Cancel Match";
+  adminModalDesc.textContent = description || "Cancel this match immediately? Both sides will be notified.";
+  adminModalOptions.textContent = "";
+  adminModalReason.value = "";
+  adminModalActions.textContent = "";
+
+  const keepBtn = createButton("Keep Match", "btn-secondary btn-sm", closeAdminModal);
+  const confirmBtn = createButton("Cancel Match", "btn-primary btn-sm btn-danger-outline", async () => {
+    confirmBtn.disabled = true;
+    try {
+      await onConfirm(adminModalReason.value.trim());
+      closeAdminModal();
+    } catch (err) {
+      confirmBtn.disabled = false;
+      setBanner(currentRoomId ? roomAlert : lobbyAlert, err.message, "error");
+    }
+  });
+  adminModalActions.append(keepBtn, confirmBtn);
+  adminDecideModal.hidden = false;
+}
+
+function openAdminDecideModal({ title, description, options, onConfirm }) {
+  adminModalTitle.textContent = title || "Declare Match Result";
+  adminModalDesc.textContent = description || "Select the winning side or declare a Tie.";
+  adminModalOptions.textContent = "";
+  adminModalReason.value = "";
+  adminModalActions.textContent = "";
+
+  let selectedValue = options.length > 0 ? options[0].value : null;
+  const optButtons = [];
+  for (const opt of options) {
+    const btn = createButton(opt.label, "admin-modal-option", () => {
+      selectedValue = opt.value;
+      optButtons.forEach((b, i) => b.classList.toggle("is-selected", options[i].value === selectedValue));
+    });
+    if (opt.value === selectedValue) btn.classList.add("is-selected");
+    optButtons.push(btn);
+    adminModalOptions.appendChild(btn);
+  }
+
+  const cancelBtn = createButton("Close", "btn-secondary btn-sm", closeAdminModal);
+  const saveBtn = createButton("Confirm Result", "btn-primary btn-sm", async () => {
+    saveBtn.disabled = true;
+    try {
+      await onConfirm(selectedValue, adminModalReason.value.trim());
+      closeAdminModal();
+    } catch (err) {
+      saveBtn.disabled = false;
+      setBanner(currentRoomId ? roomAlert : lobbyAlert, err.message, "error");
+    }
+  });
+  adminModalActions.append(cancelBtn, saveBtn);
+  adminDecideModal.hidden = false;
+}
+
+function setProfileSubTab(sub) {
+  const isStats = sub === "stats";
+  profileTabAccount.classList.toggle("is-active", !isStats);
+  profileTabStats.classList.toggle("is-active", isStats);
+  profilePanelAccount.hidden = isStats;
+  profilePanelStats.hidden = !isStats;
+  if (isStats) refreshMyStats();
+}
+
 function setActivePage(page) {
   currentPage = page;
   navButtons.forEach((btn) => {
@@ -218,19 +445,29 @@ function setActivePage(page) {
   pageHome.hidden = page !== "home";
   pageChallenge.hidden = page !== "challenge";
   pageRecords.hidden = page !== "records";
-  pageMystats.hidden = page !== "mystats";
+  pagePlayers.hidden = page !== "players";
+  pageProfile.hidden = page !== "profile";
   invitesSection.hidden =
     (page !== "home" && page !== "challenge") || invitesList.children.length === 0;
 
   clearBanner(lobbyAlert);
 
   if (page === "records") {
-    refreshRecords();
-  } else if (page === "mystats") {
-    refreshMyStats();
+    if (currentRecordsMode === "all") refreshHistory();
+    else refreshRecords();
+  } else if (page === "players") {
+    refreshPlayersDirectory();
+  } else if (page === "profile") {
+    clearBanner(profileAlert);
+    updateUserChrome(currentUser);
+    refreshGlobalSettings();
+    if (!profilePanelStats.hidden) refreshMyStats();
   } else {
     lastLobbySignature = "";
     refreshLobby();
+    if (page === "challenge" && window.TournamentsUI) {
+      window.TournamentsUI.refresh();
+    }
   }
 }
 
@@ -340,9 +577,34 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   es.addEventListener("records", () => {
     if (currentRoomId || currentTeamRoomId) return;
     if (currentPage === "records") {
-      refreshRecords();
-    } else if (currentPage === "mystats") {
+      if (currentRecordsMode === "all") refreshHistory();
+      else refreshRecords();
+    } else if (currentPage === "profile" && !profilePanelStats.hidden) {
       refreshMyStats();
+    }
+  });
+
+  es.addEventListener("chat", (event) => {
+    if (!window.GlobalChatUI) return;
+    try {
+      const payload = JSON.parse(event.data);
+      if (payload && payload.message) {
+        window.GlobalChatUI.onMessage(payload.message);
+      }
+    } catch {
+      // Ignore malformed chat payload
+    }
+  });
+
+  es.addEventListener("settings", (event) => {
+    try {
+      const payload = JSON.parse(event.data);
+      if (payload && Number.isFinite(Number(payload.selectionTimerSec))) {
+        globalSelectionTimerSec = Number(payload.selectionTimerSec);
+        renderTimerPresetButtons();
+      }
+    } catch {
+      // Ignore malformed settings payload
     }
   });
 
@@ -368,6 +630,7 @@ function showAuth() {
   document.title = BASE_TITLE;
   if (window.TeamFightUI) window.TeamFightUI.hide();
   if (window.BallAnimationOverlay) window.BallAnimationOverlay.hide();
+  if (window.GlobalChatUI) window.GlobalChatUI.hide();
 
   shell.classList.remove("is-wide");
   dashboardView.hidden = true;
@@ -397,12 +660,11 @@ function showHub(user, page = currentPage || "home") {
   scorecardView.hidden = true;
   dashboardView.hidden = false;
 
-  userAvatar.textContent = getInitial(currentUser.name);
-  userName.textContent = currentUser.name;
-  userEmail.textContent = currentUser.email;
+  updateUserChrome(currentUser);
 
   setActivePage(page);
   connectEventStream(null, null);
+  if (window.GlobalChatUI) window.GlobalChatUI.show();
 }
 
 function showRoom(room) {
@@ -425,6 +687,7 @@ function showRoom(room) {
   renderRoom(room);
   connectEventStream(room.id, null);
   startCountdown();
+  if (window.GlobalChatUI) window.GlobalChatUI.show();
 }
 
 function showTeamRoom(room) {
@@ -446,6 +709,7 @@ function showTeamRoom(room) {
   }
   connectEventStream(null, room.id);
   startCountdown();
+  if (window.GlobalChatUI) window.GlobalChatUI.show();
 }
 
 async function apiRequest(url, options = {}) {
@@ -592,7 +856,10 @@ function renderLobby(data) {
     const avatar = document.createElement("div");
     avatar.className = "brand-mark sm";
     avatar.setAttribute("aria-hidden", "true");
-    avatar.textContent = getInitial(invite.fromUserName);
+    renderAvatarElement(avatar, {
+      name: invite.fromUserName,
+      avatarUrl: invite.fromUserAvatarUrl,
+    });
 
     const text = document.createElement("div");
     text.className = "user-text";
@@ -673,10 +940,50 @@ function renderLobby(data) {
     sub.textContent = `Score: ${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets} · ${formatPhaseLabel(match)}`;
 
     info.append(title, sub);
+    const actions = document.createElement("div");
+    actions.className = "match-row-actions";
     const watchBtn = createButton("Spectate", "btn-primary btn-sm", () => {
       if (window.TeamFightUI) window.TeamFightUI.openRoomById(match.id);
     });
-    li.append(info, watchBtn);
+    actions.appendChild(watchBtn);
+    if (isOrganiserUser()) {
+      actions.append(
+        createButton("Decide", "btn-secondary btn-sm", () => {
+          openAdminDecideModal({
+            title: "Declare Team Result",
+            description: `${tA.name} vs ${tB.name}`,
+            options: [
+              { label: `${tA.name} Wins`, value: tA.id },
+              { label: `${tB.name} Wins`, value: tB.id },
+              { label: "Declare Tie", value: null },
+            ],
+            onConfirm: async (winnerTeamId, reason) => {
+              await apiRequest(`/api/team-rooms/${encodeURIComponent(match.id)}/admin/decide`, {
+                method: "POST",
+                body: JSON.stringify({ winnerTeamId, reason }),
+              });
+              setBanner(lobbyAlert, "Match result declared.", "success");
+              refreshLobby();
+            },
+          });
+        }),
+        createButton("Cancel", "btn-secondary btn-sm btn-danger-outline", () => {
+          openAdminCancelModal({
+            title: "Cancel Team Fight",
+            description: `Cancel ${tA.name} vs ${tB.name}?`,
+            onConfirm: async (reason) => {
+              await apiRequest(`/api/team-rooms/${encodeURIComponent(match.id)}/admin/cancel`, {
+                method: "POST",
+                body: JSON.stringify({ reason }),
+              });
+              setBanner(lobbyAlert, "Team Fight match cancelled.", "info");
+              refreshLobby();
+            },
+          });
+        })
+      );
+    }
+    li.append(info, actions);
     liveMatchesList.appendChild(li);
   }
 
@@ -702,11 +1009,51 @@ function renderLobby(data) {
 
     info.append(title, sub);
 
+    const actions = document.createElement("div");
+    actions.className = "match-row-actions";
     const watchBtn = createButton("Spectate", "btn-primary btn-sm", () => {
       openSpectatorRoom(match.id);
     });
+    actions.appendChild(watchBtn);
+    if (isOrganiserUser() && p1 && p2) {
+      actions.append(
+        createButton("Decide", "btn-secondary btn-sm", () => {
+          openAdminDecideModal({
+            title: "Declare 1v1 Result",
+            description: `${p1.name} vs ${p2.name}`,
+            options: [
+              { label: `${p1.name} Wins`, value: p1.id },
+              { label: `${p2.name} Wins`, value: p2.id },
+              { label: "Declare Tie", value: null },
+            ],
+            onConfirm: async (winnerId, reason) => {
+              await apiRequest(`/api/rooms/${encodeURIComponent(match.id)}/admin/decide`, {
+                method: "POST",
+                body: JSON.stringify({ winnerId, reason }),
+              });
+              setBanner(lobbyAlert, "Match result declared.", "success");
+              refreshLobby();
+            },
+          });
+        }),
+        createButton("Cancel", "btn-secondary btn-sm btn-danger-outline", () => {
+          openAdminCancelModal({
+            title: "Cancel 1v1 Match",
+            description: `Cancel ${p1.name} vs ${p2.name}?`,
+            onConfirm: async (reason) => {
+              await apiRequest(`/api/rooms/${encodeURIComponent(match.id)}/admin/cancel`, {
+                method: "POST",
+                body: JSON.stringify({ reason }),
+              });
+              setBanner(lobbyAlert, "Match cancelled.", "info");
+              refreshLobby();
+            },
+          });
+        })
+      );
+    }
 
-    li.append(info, watchBtn);
+    li.append(info, actions);
     liveMatchesList.appendChild(li);
   }
 
@@ -728,7 +1075,7 @@ function renderLobby(data) {
     const avatar = document.createElement("div");
     avatar.className = "brand-mark sm";
     avatar.setAttribute("aria-hidden", "true");
-    avatar.textContent = getInitial(user.name);
+    renderAvatarElement(avatar, user);
 
     const text = document.createElement("div");
     text.className = "user-text";
@@ -820,13 +1167,179 @@ function renderLobby(data) {
 }
 
 function setRecordsMode(mode) {
+  currentRecordsMode = mode;
+  const is1v1 = mode === "1v1";
   const isTeam = mode === "team";
-  recordsTab1v1.classList.toggle("is-active", !isTeam);
-  recordsTab1v1.setAttribute("aria-selected", String(!isTeam));
+  const isTournament = mode === "tournament";
+  const isAll = mode === "all";
+  recordsTab1v1.classList.toggle("is-active", is1v1);
+  recordsTab1v1.setAttribute("aria-selected", String(is1v1));
   recordsTabTeam.classList.toggle("is-active", isTeam);
   recordsTabTeam.setAttribute("aria-selected", String(isTeam));
-  recordsPanel1v1.hidden = isTeam;
+  recordsTabTournament.classList.toggle("is-active", isTournament);
+  recordsTabTournament.setAttribute("aria-selected", String(isTournament));
+  recordsTabAll.classList.toggle("is-active", isAll);
+  recordsTabAll.setAttribute("aria-selected", String(isAll));
+  recordsPanel1v1.hidden = !is1v1;
   recordsPanelTeam.hidden = !isTeam;
+  recordsPanelTournament.hidden = !isTournament;
+  recordsPanelAll.hidden = !isAll;
+  if (isAll) refreshHistory();
+  else refreshRecords();
+}
+
+function renderPlayersDirectory() {
+  const filtered = latestDirectoryPlayers.filter((p) =>
+    currentPlayersFilter === "all" ? true : p.role === currentPlayersFilter
+  );
+  const orgCount = latestDirectoryPlayers.filter((p) => p.role === "organiser").length;
+  const playerCount = latestDirectoryPlayers.length - orgCount;
+  playersCount.textContent = `${latestDirectoryPlayers.length} total · ${orgCount} org · ${playerCount} players`;
+  playersDirectoryList.textContent = "";
+  emptyPlayersDirectory.hidden = filtered.length > 0;
+
+  for (const p of filtered) {
+    const li = document.createElement("li");
+    li.className = "user-row";
+
+    const meta = document.createElement("div");
+    meta.className = "user-meta";
+
+    const avatar = document.createElement("div");
+    avatar.className = "brand-mark sm";
+    renderAvatarElement(avatar, p);
+
+    const text = document.createElement("div");
+    text.className = "user-text";
+
+    const title = document.createElement("div");
+    title.className = "user-title-inline";
+    const nameEl = document.createElement("span");
+    nameEl.className = "user-title";
+    nameEl.textContent = currentUser && p.id === currentUser.id ? `${p.name} (You)` : p.name;
+    const roleEl = document.createElement("span");
+    roleEl.className = `role-pill${p.role === "organiser" ? " is-organiser" : ""}`;
+    roleEl.textContent = p.role === "organiser" ? "Organiser" : "Player";
+    title.append(nameEl, roleEl);
+
+    const sub = document.createElement("div");
+    sub.className = "user-sub";
+    sub.textContent = p.email;
+
+    text.append(title, sub);
+    meta.append(avatar, text);
+
+    const status = document.createElement("span");
+    status.className = "player-row-status";
+    const dot = document.createElement("span");
+    dot.className = `player-dot${p.isOnline ? " is-online" : ""}`;
+    status.append(dot, document.createTextNode(p.inRoom ? "In Match" : p.isOnline ? "Online" : "Offline"));
+
+    const rightWrap = document.createElement("div");
+    rightWrap.className = "player-row-right";
+    rightWrap.appendChild(status);
+
+    if (isOrganiserUser() && currentUser && p.id !== currentUser.id) {
+      rightWrap.appendChild(
+        createButton("Delete", "btn-secondary btn-sm btn-danger-outline", () => {
+          openConfirmModal({
+            title: "Delete Player Account",
+            description: `Permanently delete ${p.name} (${p.email})? This cannot be undone.`,
+            confirmLabel: "Delete Permanently",
+            isDanger: true,
+            onConfirm: async () => {
+              const res = await apiRequest(`/api/players/${encodeURIComponent(p.id)}`, {
+                method: "DELETE",
+              });
+              setBanner(lobbyAlert, res.message || `${p.name} deleted.`, "info");
+              await refreshPlayersDirectory();
+            },
+          });
+        })
+      );
+    }
+
+    li.append(meta, rightWrap);
+    playersDirectoryList.appendChild(li);
+  }
+}
+
+async function refreshPlayersDirectory() {
+  if (!currentUser || currentRoomId || currentTeamRoomId) return;
+  try {
+    const data = await apiRequest("/api/players");
+    latestDirectoryPlayers = Array.isArray(data.players) ? data.players : [];
+    renderPlayersDirectory();
+  } catch (err) {
+    if (err.status === 401) {
+      showAuth();
+      return;
+    }
+    setBanner(lobbyAlert, err.message, "error");
+  }
+}
+
+async function refreshHistory() {
+  if (!currentUser || currentRoomId || currentTeamRoomId) return;
+  try {
+    const data = await apiRequest(`/api/history?type=${encodeURIComponent(currentHistoryFilter)}`);
+    renderHistory(data.matches || []);
+  } catch (err) {
+    if (err.status === 401) {
+      showAuth();
+      return;
+    }
+    setBanner(lobbyAlert, err.message, "error");
+  }
+}
+
+function renderHistory(matches) {
+  allHistoryList.textContent = "";
+  emptyAllHistory.hidden = matches.length > 0;
+
+  for (const m of matches) {
+    const type = m.matchType || "1v1";
+    const card = document.createElement("div");
+    card.className = "history-card";
+    card.addEventListener("click", () => openScorecard(m.matchNumber));
+
+    const top = document.createElement("div");
+    top.className = "history-card-top";
+    const tagWrap = document.createElement("span");
+    const tag = document.createElement("span");
+    tag.className = `match-tag${type === "team" ? " is-team" : type === "tournament" ? " is-tournament" : ""}`;
+    tag.textContent = type === "team" ? "TEAM FIGHT" : type === "tournament" ? "TOURNAMENT" : "1v1";
+    tagWrap.append(tag, document.createTextNode(`Match #${m.matchNumber}`));
+    const dateSpan = document.createElement("span");
+    const d = m.completedAt ? new Date(m.completedAt) : null;
+    dateSpan.textContent = d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString() : "";
+    top.append(tagWrap, dateSpan);
+
+    const title = document.createElement("div");
+    title.className = "history-card-title";
+    let scoreText = "";
+    if (m.details && Array.isArray(m.details.teams) && m.details.teams.length >= 2) {
+      const [tA, tB] = m.details.teams;
+      title.textContent = `${tA.name} vs ${tB.name}`;
+      scoreText = `${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets}`;
+    } else {
+      const [p1, p2] = m.players || [{ name: "Player A", runs: 0 }, { name: "Player B", runs: 0 }];
+      title.textContent = `${p1.name} vs ${p2.name}`;
+      scoreText = `${p1.runs} - ${p2.runs}`;
+    }
+
+    const bottom = document.createElement("div");
+    bottom.className = "history-card-bottom";
+    const sc = document.createElement("span");
+    sc.textContent = `Score: ${scoreText}`;
+    const winPill = document.createElement("span");
+    winPill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
+    winPill.textContent = m.winnerName ? `Winner: ${m.winnerName}` : "Tie";
+    bottom.append(sc, winPill);
+
+    card.append(top, title, bottom);
+    allHistoryList.appendChild(card);
+  }
 }
 
 function makeBallChip(ball) {
@@ -974,6 +1487,10 @@ function renderRecords(data) {
     badge.className = "rank-badge";
     badge.textContent = `#${rank}`;
 
+    const rankAvatar = document.createElement("div");
+    rankAvatar.className = "brand-mark sm rank-avatar";
+    renderAvatarElement(rankAvatar, { name: p.playerName, avatarUrl: p.avatarUrl });
+
     const name = document.createElement("div");
     name.className = "rank-name";
     name.textContent = p.playerName;
@@ -986,7 +1503,7 @@ function renderRecords(data) {
     meta.className = "rank-meta";
     meta.textContent = `${p.totalRuns} runs · ${p.matchesPlayed} match${p.matchesPlayed === 1 ? "" : "es"} · ${p.wins} win${p.wins === 1 ? "" : "s"}`;
 
-    card.append(badge, name, avg, meta);
+    card.append(badge, rankAvatar, name, avg, meta);
     topPlayersGrid.appendChild(card);
   });
 
@@ -1065,6 +1582,65 @@ function renderRecords(data) {
 
     tr.append(tdNum, tdTeams, tdScores, tdWinner);
     teamRecordsHistoryBody.appendChild(tr);
+  }
+  const tournamentMatches = Array.isArray(data.tournamentMatches) ? data.tournamentMatches : [];
+  const tournamentTopPlayers = Array.isArray(data.tournamentTopPlayers) ? data.tournamentTopPlayers : [];
+
+  tournamentTopGrid.hidden = tournamentTopPlayers.length === 0;
+  emptyTournamentTop.hidden = tournamentTopPlayers.length > 0;
+  tournamentTopGrid.textContent = "";
+  tournamentTopPlayers.forEach((p, idx) => {
+    const rank = idx + 1;
+    const card = document.createElement("div");
+    card.className = `rank-card rank-${rank}`;
+    const badge = document.createElement("div");
+    badge.className = "rank-badge";
+    badge.textContent = `#${rank}`;
+    const rankAvatar = document.createElement("div");
+    rankAvatar.className = "brand-mark sm rank-avatar";
+    renderAvatarElement(rankAvatar, { name: p.playerName, avatarUrl: p.avatarUrl });
+    const name = document.createElement("div");
+    name.className = "rank-name";
+    name.textContent = p.playerName;
+    const avg = document.createElement("div");
+    avg.className = "rank-avg";
+    avg.textContent = `${Number(p.avgRuns).toFixed(2)} avg`;
+    const meta = document.createElement("div");
+    meta.className = "rank-meta";
+    meta.textContent = `${p.totalRuns} runs · ${p.matchesPlayed} match${p.matchesPlayed === 1 ? "" : "es"}`;
+    card.append(badge, rankAvatar, name, avg, meta);
+    tournamentTopGrid.appendChild(card);
+  });
+
+  tournamentHistoryCount.textContent = `${tournamentMatches.length} match${tournamentMatches.length === 1 ? "" : "es"}`;
+  tournamentHistoryTableWrap.hidden = tournamentMatches.length === 0;
+  emptyTournamentRecordsHistory.hidden = tournamentMatches.length > 0;
+  tournamentRecordsHistoryBody.textContent = "";
+
+  for (const m of tournamentMatches) {
+    const tr = document.createElement("tr");
+    tr.className = "clickable-row";
+    tr.addEventListener("click", () => openScorecard(m.matchNumber));
+    const tdNum = document.createElement("td");
+    tdNum.textContent = `#${m.matchNumber}`;
+    const tdMatch = document.createElement("td");
+    const tdScores = document.createElement("td");
+    if (m.details && Array.isArray(m.details.teams) && m.details.teams.length >= 2) {
+      const [tA, tB] = m.details.teams;
+      tdMatch.textContent = `${tA.name} vs ${tB.name}`;
+      tdScores.textContent = `${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets}`;
+    } else {
+      const [p1, p2] = m.players || [{ name: "A", runs: 0 }, { name: "B", runs: 0 }];
+      tdMatch.textContent = `${p1.name} vs ${p2.name}`;
+      tdScores.textContent = `${p1.runs} - ${p2.runs}`;
+    }
+    const tdWinner = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
+    pill.textContent = m.winnerName || "Tie";
+    tdWinner.appendChild(pill);
+    tr.append(tdNum, tdMatch, tdScores, tdWinner);
+    tournamentRecordsHistoryBody.appendChild(tr);
   }
 }
 
@@ -1210,10 +1786,14 @@ function updateTimerVisual() {
   const now = getServerNow();
   const durationMs = (game.config && game.config.roundDurationMs) || 10000;
   const lockRemainingMs = (game.config && game.config.lockRemainingMs) || 3000;
+  const lockPct = Math.min(80, Math.max(5, (lockRemainingMs / durationMs) * 100));
+  if (timerLockMarker) {
+    timerLockMarker.style.left = `${lockPct}%`;
+  }
 
   if (game.roundPhase === "reveal") {
     const remainingReveal = Math.max(0, (game.revealEndsAt || 0) - now);
-    const ratio = Math.min(100, Math.max(0, (remainingReveal / durationMs) * 100));
+    const ratio = Math.min(100, Math.max(0, (remainingReveal / Math.max(1000, lockRemainingMs)) * 100));
     timerLabel.textContent = "Next ball in...";
     timerLabel.classList.remove("is-locked");
     timerValue.textContent = `${(remainingReveal / 1000).toFixed(1)}s`;
@@ -1225,8 +1805,23 @@ function updateTimerVisual() {
     return;
   }
 
+  // Pre-start synchronization buffer: both players see the 1–6 pad together before countdown ticks
+  if (game.selectionSyncAt && now < game.selectionSyncAt) {
+    timerLabel.textContent = "Syncing players… get ready!";
+    timerLabel.classList.remove("is-locked");
+    timerValue.textContent = `${(durationMs / 1000).toFixed(1)}s`;
+    timerBar.style.width = "100%";
+    timerBar.className = "timer-bar";
+    const alreadyPicked = Boolean(game.myPick);
+    digitButtons.forEach((btn) => {
+      btn.disabled = isSpectating || alreadyPicked || currentRoom.status !== "active";
+    });
+    return;
+  }
+
   const remainingMs = Math.max(0, (game.roundEndsAt || 0) - now);
-  const pickLocked = now >= (game.roundPickDeadlineAt || 0) || remainingMs <= lockRemainingMs;
+  const deadline = game.selectionDeadlineAt || game.roundPickDeadlineAt || 0;
+  const pickLocked = now >= deadline || remainingMs <= lockRemainingMs;
   const pct = Math.min(100, Math.max(0, (remainingMs / durationMs) * 100));
 
   timerValue.textContent = `${(remainingMs / 1000).toFixed(1)}s`;
@@ -1237,13 +1832,13 @@ function updateTimerVisual() {
     timerLabel.classList.add("is-locked");
     timerBar.className = "timer-bar is-danger";
   } else if (remainingMs <= lockRemainingMs + 2000) {
-    timerLabel.textContent = "Hurry! Locks at 3.0s remaining";
+    timerLabel.textContent = `Hurry! Locks at ${(lockRemainingMs / 1000).toFixed(1)}s remaining`;
     timerLabel.classList.remove("is-locked");
     timerBar.className = "timer-bar is-warn";
   } else {
     timerLabel.textContent = isSpectating
-      ? "Players picking before 3.0s left..."
-      : "Pick before 3.0s left (else random)";
+      ? `Players picking before ${(lockRemainingMs / 1000).toFixed(1)}s left...`
+      : `Pick before ${(lockRemainingMs / 1000).toFixed(1)}s left (else random)`;
     timerLabel.classList.remove("is-locked");
     timerBar.className = "timer-bar";
   }
@@ -1287,12 +1882,15 @@ function renderRoom(room) {
   }
 
   const game = room.game;
+  soloAdminBar.hidden = !isOrganiserUser() || !isActive || (game && game.phase === "finished");
   if (!game) return;
 
-  const uiSignature = JSON.stringify({
-    status: room.status,
-    isSpectating,
-    phase: game.phase,
+    const uiSignature = JSON.stringify({
+      status: room.status,
+      isSpectating,
+      isTournament: Boolean(room.isTournament || room.tournamentMeta),
+      playerAvatars: players.map((p) => p.avatarUrl || ""),
+      phase: game.phase,
     tossCall: game.tossCall,
     tossResult: game.tossResult,
     tossWinnerId: game.tossWinnerId,
@@ -1302,6 +1900,9 @@ function renderRoom(room) {
     innings: game.innings,
     round: game.round,
     roundPhase: game.roundPhase,
+    selectionSyncAt: game.selectionSyncAt || 0,
+    selectionDeadlineAt: game.selectionDeadlineAt || game.roundPickDeadlineAt || 0,
+    roundEndsAt: game.roundEndsAt || 0,
     batterId: game.batterId,
     scores: game.scores,
     target: game.target,
@@ -1436,6 +2037,18 @@ function renderRoom(room) {
     scoreRoleOpp.textContent = !leftBatting ? "BAT" : "BOWL";
     scoreRoleOpp.className = `role-badge${!leftBatting ? "" : " is-bowl"}`;
 
+    const batterPlayer = playerById(game.batterId);
+    const bowlerPlayer = playerById(game.bowlerId);
+    const psHero = game.pickStatuses || {};
+    renderAvatarElement(soloDuelBatterAvatar, batterPlayer);
+    soloDuelBatter.textContent = batterPlayer.name;
+    soloDuelBatterState.textContent = psHero[batterPlayer.id] ? "Locked in" : "Picking…";
+    soloDuelBatter.parentElement.classList.toggle("is-locked", Boolean(psHero[batterPlayer.id]));
+    renderAvatarElement(soloDuelBowlerAvatar, bowlerPlayer);
+    soloDuelBowler.textContent = bowlerPlayer.name;
+    soloDuelBowlerState.textContent = psHero[bowlerPlayer.id] ? "Locked in" : "Picking…";
+    soloDuelBowler.parentElement.classList.toggle("is-locked", Boolean(psHero[bowlerPlayer.id]));
+
     renderMissDots(defaultsMe, leftDefaults, maxDefaults);
     renderMissDots(defaultsOpp, rightDefaults, maxDefaults);
 
@@ -1506,6 +2119,27 @@ function renderRoom(room) {
 
     renderBallHistory(historyStrip, game.ballHistory);
     updateTimerVisual();
+
+    // Send lightweight ball-ready ack so server starts the shared countdown the moment both players receive the 1–6 pad
+    if (!isSpectating && game.roundPhase === "picking" && isActive) {
+      const roundKey = `${room.id}:${game.round}`;
+      const readyIds = Array.isArray(game.ballReadyIds) ? game.ballReadyIds : [];
+      if (
+        lastAckedSoloRoundKey !== roundKey &&
+        !readyIds.includes(currentUser.id) &&
+        game.selectionSyncAt &&
+        getServerNow() < game.selectionSyncAt
+      ) {
+        lastAckedSoloRoundKey = roundKey;
+        apiRequest(`/api/rooms/${encodeURIComponent(room.id)}/game/ball-ready`, {
+          method: "POST",
+        })
+          .then((res) => {
+            if (res && res.room) renderRoom(res.room);
+          })
+          .catch(() => {});
+      }
+    }
     return;
   }
 
@@ -1556,10 +2190,11 @@ function renderRoom(room) {
 
     renderBallHistory(finishHistory, game.ballHistory);
 
-    rematchBtn.hidden = isSpectating;
+    const isTournamentMatch = Boolean(room.isTournament || room.tournamentMeta);
+    rematchBtn.hidden = isSpectating || isTournamentMatch;
     const rematchIds = Array.isArray(game.rematchPlayerIds) ? game.rematchPlayerIds : [];
     const wantRematch = rematchIds.includes(currentUser.id);
-    rematchBtn.disabled = wantRematch || !isActive;
+    rematchBtn.disabled = wantRematch || !isActive || isTournamentMatch;
     rematchBtn.textContent = wantRematch ? "Waiting for opponent..." : "Play Again";
   }
 }
@@ -1642,8 +2277,11 @@ async function runPollTick() {
     } else if (currentTeamRoomId && window.TeamFightUI) {
       await window.TeamFightUI.refreshTeamRoom();
     } else if (currentPage === "records") {
-      await refreshRecords();
-    } else if (currentPage === "mystats") {
+      if (currentRecordsMode === "all") await refreshHistory();
+      else await refreshRecords();
+    } else if (currentPage === "players") {
+      await refreshPlayersDirectory();
+    } else if (currentPage === "profile" && !profilePanelStats.hidden) {
       await refreshMyStats();
     } else {
       await refreshLobby();
@@ -1667,8 +2305,12 @@ document.addEventListener("visibilitychange", () => {
     }
   } else {
     refreshLobby();
-    if (currentPage === "records") refreshRecords();
-    if (currentPage === "mystats") refreshMyStats();
+    if (currentPage === "records") {
+      if (currentRecordsMode === "all") refreshHistory();
+      else refreshRecords();
+    }
+    if (currentPage === "players") refreshPlayersDirectory();
+    if (currentPage === "profile" && !profilePanelStats.hidden) refreshMyStats();
     if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
       connectEventStream(null, null);
     }
@@ -1678,9 +2320,149 @@ document.addEventListener("visibilitychange", () => {
 navButtons.forEach((btn) => {
   btn.addEventListener("click", () => setActivePage(btn.dataset.page));
 });
+headerProfileBtn.addEventListener("click", () => setActivePage("profile"));
 goChallengeBtn.addEventListener("click", () => setActivePage("challenge"));
 recordsTab1v1.addEventListener("click", () => setRecordsMode("1v1"));
 recordsTabTeam.addEventListener("click", () => setRecordsMode("team"));
+recordsTabTournament.addEventListener("click", () => setRecordsMode("tournament"));
+recordsTabAll.addEventListener("click", () => setRecordsMode("all"));
+profileTabAccount.addEventListener("click", () => setProfileSubTab("account"));
+profileTabStats.addEventListener("click", () => setProfileSubTab("stats"));
+historyFilterButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentHistoryFilter = btn.dataset.hfilter || "all";
+    historyFilterButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
+    refreshHistory();
+  });
+});
+playersFilterButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentPlayersFilter = btn.dataset.rfilter || "all";
+    playersFilterButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
+    renderPlayersDirectory();
+  });
+});
+
+adminModalClose.addEventListener("click", closeAdminModal);
+adminDecideModal.addEventListener("click", (e) => {
+  if (e.target === adminDecideModal) closeAdminModal();
+});
+
+soloAdminCancelBtn.addEventListener("click", () => {
+  if (!currentRoom) return;
+  const [p1, p2] = currentRoom.players || [];
+  openAdminCancelModal({
+    title: "Cancel Match",
+    description: p1 && p2 ? `Cancel ${p1.name} vs ${p2.name}?` : "Cancel this match?",
+    onConfirm: async (reason) => {
+      const res = await apiRequest(`/api/rooms/${encodeURIComponent(currentRoom.id)}/admin/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      });
+      if (res.room) renderRoom(res.room);
+    },
+  });
+});
+
+soloAdminDecideBtn.addEventListener("click", () => {
+  if (!currentRoom) return;
+  const [p1, p2] = currentRoom.players || [];
+  if (!p1 || !p2) return;
+  openAdminDecideModal({
+    title: "Declare Match Result",
+    description: `${p1.name} vs ${p2.name}`,
+    options: [
+      { label: `${p1.name} Wins`, value: p1.id },
+      { label: `${p2.name} Wins`, value: p2.id },
+      { label: "Declare Tie", value: null },
+    ],
+    onConfirm: async (winnerId, reason) => {
+      const res = await apiRequest(`/api/rooms/${encodeURIComponent(currentRoom.id)}/admin/decide`, {
+        method: "POST",
+        body: JSON.stringify({ winnerId, reason }),
+      });
+      if (res.room) renderRoom(res.room);
+    },
+  });
+});
+
+async function saveAvatarImmediately(avatarUrl) {
+  clearBanner(profileAlert);
+  try {
+    const res = await apiRequest("/api/profile", {
+      method: "POST",
+      body: JSON.stringify({ avatarUrl }),
+    });
+    updateUserChrome(res.user);
+    setBanner(
+      profileAlert,
+      avatarUrl ? "Profile photo saved." : "Profile photo removed.",
+      "success"
+    );
+  } catch (err) {
+    setBanner(profileAlert, err.message, "error");
+    updateUserChrome(currentUser);
+  }
+}
+
+timerPresetButtons.forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    if (!isOrganiserUser()) return;
+    const sec = Number(btn.dataset.sec);
+    timerPresetButtons.forEach((b) => {
+      b.disabled = true;
+    });
+    timerSettingsStatus.hidden = true;
+    try {
+      const res = await apiRequest("/api/settings/timer", {
+        method: "POST",
+        body: JSON.stringify({ selectionTimerSec: sec }),
+      });
+      globalSelectionTimerSec = Number(res.selectionTimerSec) || sec;
+      renderTimerPresetButtons();
+      timerSettingsStatus.textContent = `Saved: ${globalSelectionTimerSec} sec (3s warning fixed)`;
+      timerSettingsStatus.hidden = false;
+    } catch (err) {
+      setBanner(profileAlert, err.message, "error");
+    } finally {
+      timerPresetButtons.forEach((b) => {
+        b.disabled = false;
+      });
+    }
+  });
+});
+
+avatarFileInput.addEventListener("change", () => {
+  const file = avatarFileInput.files && avatarFileInput.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      const size = 160;
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const scale = Math.max(size / img.width, size / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+      renderAvatarElement(profileAvatarPreview, { name: currentUser.name, avatarUrl: dataUrl });
+      avatarRemoveBtn.hidden = false;
+      saveAvatarImmediately(dataUrl);
+      avatarFileInput.value = "";
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+avatarRemoveBtn.addEventListener("click", () => {
+  avatarFileInput.value = "";
+  saveAvatarImmediately(null);
+});
 scBackBtn.addEventListener("click", () => {
   scorecardView.hidden = true;
   dashboardView.hidden = false;
@@ -1776,7 +2558,11 @@ signupForm.addEventListener("submit", async (event) => {
   try {
     const data = await apiRequest("/api/signup", {
       method: "POST",
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+      }),
     });
     signupForm.reset();
     showHub(data.user, "home");
@@ -1823,6 +2609,7 @@ async function bootstrap() {
   try {
     const data = await apiRequest("/api/me");
     showHub(data.user, "home");
+    refreshGlobalSettings();
   } catch {
     showAuth();
   }
@@ -1841,6 +2628,38 @@ if (window.TeamFightUI) {
     showTeamRoom,
     returnToHub: (page) => showHub(null, page || "home"),
     showLobbyError: (msg) => setBanner(lobbyAlert, msg, "error"),
+    openAdminCancelModal,
+    openAdminDecideModal,
+  });
+}
+
+if (window.TournamentsUI) {
+  window.TournamentsUI.init({
+    apiRequest,
+    getCurrentUser: () => currentUser,
+    setChallengeMode: (mode) => {
+      if (window.TeamFightUI) window.TeamFightUI.setChallengeMode(mode);
+    },
+    showTeamRoom,
+    openRoomById: async (roomId, isTeam) => {
+      if (isTeam && window.TeamFightUI) {
+        await window.TeamFightUI.openRoomById(roomId);
+      } else {
+        await openSpectatorRoom(roomId);
+      }
+    },
+    openScorecard,
+    openConfirmModal,
+    showLobbyError: (msg) => setBanner(lobbyAlert, msg, "error"),
+    showLobbySuccess: (msg) => setBanner(lobbyAlert, msg, "success"),
+  });
+}
+
+if (window.GlobalChatUI) {
+  window.GlobalChatUI.init({
+    apiRequest,
+    getCurrentUser: () => currentUser,
+    renderAvatarElement,
   });
 }
 

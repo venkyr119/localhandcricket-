@@ -180,15 +180,21 @@ function startNewTeamRound(game, now, timing) {
     bowler = bowlingLineup[0];
   }
 
+  const syncBufferMs = Math.max(0, Number(timing.syncBufferMs) || 0);
+  const syncAt = now + syncBufferMs;
+
   game.round += 1;
   game.roundPhase = "picking";
   game.activeBatterId = batter.id;
   game.activeBatterName = batter.name;
   game.activeBowlerId = bowler.id;
   game.activeBowlerName = bowler.name;
-  game.roundStartedAt = now;
-  game.roundPickDeadlineAt = now + timing.pickWindowMs;
-  game.roundEndsAt = now + timing.roundDurationMs;
+  game.ballReadyIds = [];
+  game.selectionSyncAt = syncAt;
+  game.roundStartedAt = syncAt;
+  game.roundPickDeadlineAt = syncAt + timing.pickWindowMs;
+  game.selectionDeadlineAt = game.roundPickDeadlineAt;
+  game.roundEndsAt = syncAt + timing.roundDurationMs;
   game.revealEndsAt = null;
   game.currentPicks = {};
 }
@@ -776,6 +782,30 @@ function handleTeamGameAction(room, user, action, body, now, timing) {
     return room;
   }
 
+  if (action === "ball-ready") {
+    if (game.phase !== "playing" || game.roundPhase !== "picking") {
+      return room;
+    }
+    if (user.id !== game.activeBatterId && user.id !== game.activeBowlerId) {
+      return room;
+    }
+    if (!Array.isArray(game.ballReadyIds)) game.ballReadyIds = [];
+    if (!game.ballReadyIds.includes(user.id)) {
+      game.ballReadyIds.push(user.id);
+    }
+    const bothReady =
+      game.ballReadyIds.includes(game.activeBatterId) &&
+      game.ballReadyIds.includes(game.activeBowlerId);
+    if (bothReady && game.selectionSyncAt && now < game.selectionSyncAt) {
+      game.selectionSyncAt = now;
+      game.roundStartedAt = now;
+      game.roundPickDeadlineAt = now + timing.pickWindowMs;
+      game.selectionDeadlineAt = game.roundPickDeadlineAt;
+      game.roundEndsAt = now + timing.roundDurationMs;
+    }
+    return room;
+  }
+
   if (action === "pick") {
     const number = Number(body.number);
     if (!Number.isInteger(number) || number < 1 || number > 6) {
@@ -812,7 +842,7 @@ function handleTeamGameAction(room, user, action, body, now, timing) {
   throw err;
 }
 
-function sanitizeTeamRoom(room, userId, now, timing) {
+function sanitizeTeamRoom(room, userId, now, timing, avatarMap = null) {
   const membership = findUserSlot(room, userId);
   const isMember = Boolean(membership);
   const isCreator = room.creatorId === userId;
@@ -833,30 +863,56 @@ function sanitizeTeamRoom(room, userId, now, timing) {
 
     const battingCaptainId = game.captainIds ? game.captainIds[game.battingTeamId] : null;
     const bowlingCaptainId = game.captainIds ? game.captainIds[game.bowlingTeamId] : null;
+    const activeBatterAvatarUrl =
+      avatarMap && game.activeBatterId ? avatarMap.get(game.activeBatterId) || null : null;
+    const activeBowlerAvatarUrl =
+      avatarMap && game.activeBowlerId ? avatarMap.get(game.activeBowlerId) || null : null;
+    const pendingBowlerAvatarUrl =
+      avatarMap && game.pendingBowlerId ? avatarMap.get(game.pendingBowlerId) || null : null;
 
     safeGame = {
       ...game,
       myPick,
       activePickStatuses,
+      activeBatterAvatarUrl,
+      activeBowlerAvatarUrl,
+      pendingBowlerAvatarUrl,
       isActiveBatter: userId === game.activeBatterId,
       isActiveBowler: userId === game.activeBowlerId,
       isBattingCaptain: userId === battingCaptainId,
       isBowlingCaptain: userId === bowlingCaptainId,
       isPendingBowler: userId === game.pendingBowlerId,
-      availableBatters: game.phase === "select_batter" ? getAvailableBatters(game) : [],
+      availableBatters:
+        game.phase === "select_batter"
+          ? getAvailableBatters(game).map((p) => ({
+              ...p,
+              avatarUrl: avatarMap ? avatarMap.get(p.id) || null : null,
+            }))
+          : [],
       availableBowlers:
         game.phase === "select_bowler"
           ? (game.lineups[game.bowlingTeamId] || []).map((p) => ({
               ...p,
+              avatarUrl: avatarMap ? avatarMap.get(p.id) || null : null,
               declined: (game.declinedBowlerIds || []).includes(p.id),
             }))
           : [],
       currentPicks:
         game.roundPhase === "reveal" || game.phase === "finished" ? game.currentPicks : undefined,
       config: {
-        roundDurationMs: timing.roundDurationMs,
-        pickWindowMs: timing.pickWindowMs,
-        lockRemainingMs: timing.roundDurationMs - timing.pickWindowMs,
+        roundDurationMs:
+          game.roundEndsAt && game.selectionSyncAt
+            ? Math.max(timing.roundDurationMs, game.roundEndsAt - game.selectionSyncAt)
+            : timing.roundDurationMs,
+        pickWindowMs:
+          game.roundPickDeadlineAt && game.selectionSyncAt
+            ? Math.max(1000, game.roundPickDeadlineAt - game.selectionSyncAt)
+            : timing.pickWindowMs,
+        lockRemainingMs:
+          game.roundEndsAt && game.roundPickDeadlineAt
+            ? Math.max(500, game.roundEndsAt - game.roundPickDeadlineAt)
+            : timing.roundDurationMs - timing.pickWindowMs,
+        selectionTimerSec: Math.round(timing.roundDurationMs / 1000),
         maxConsecutiveDefaults: MAX_CONSECUTIVE_DEFAULTS,
         ballsPerOver: BALLS_PER_OVER,
       },
@@ -864,6 +920,14 @@ function sanitizeTeamRoom(room, userId, now, timing) {
   }
 
   const teamCounts = room.teams.map((t) => getTeamPlayers(t).length);
+  const teamsWithAvatars = avatarMap
+    ? room.teams.map((t) => ({
+        ...t,
+        slots: (t.slots || []).map((slot) =>
+          slot ? { ...slot, avatarUrl: avatarMap.get(slot.id) || null } : null
+        ),
+      }))
+    : room.teams;
 
   return {
     id: room.id,
@@ -871,7 +935,7 @@ function sanitizeTeamRoom(room, userId, now, timing) {
     creatorId: room.creatorId,
     creatorName: room.creatorName,
     status: room.status,
-    teams: room.teams,
+    teams: teamsWithAvatars,
     teamCounts,
     canStart: room.status === "open" && isCreator && teamCounts[0] >= 1 && teamCounts[1] >= 1,
     invitedUserIds: isCreator ? room.invitedUserIds || [] : undefined,

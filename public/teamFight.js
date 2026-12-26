@@ -1,8 +1,10 @@
 (function () {
   const challengeMode1v1 = document.getElementById("challenge-mode-1v1");
   const challengeModeTeam = document.getElementById("challenge-mode-team");
+  const challengeModeTournament = document.getElementById("challenge-mode-tournament");
   const challengePanel1v1 = document.getElementById("challenge-panel-1v1");
   const challengePanelTeam = document.getElementById("challenge-panel-team");
+  const challengePanelTournament = document.getElementById("challenge-panel-tournament");
 
   const createTeamForm = document.getElementById("create-team-form");
   const teamANameInput = document.getElementById("team-a-name-input");
@@ -20,6 +22,9 @@
   const teamRoomLabel = document.getElementById("team-room-label");
   const teamLeaveBtn = document.getElementById("team-leave-btn");
   const teamAlert = document.getElementById("team-alert");
+  const teamAdminBar = document.getElementById("team-admin-bar");
+  const teamAdminDecideBtn = document.getElementById("team-admin-decide-btn");
+  const teamAdminCancelBtn = document.getElementById("team-admin-cancel-btn");
 
   const teamLobbyStage = document.getElementById("team-lobby-stage");
   const rosterNameA = document.getElementById("roster-name-a");
@@ -56,11 +61,30 @@
   const teamScoreNameB = document.getElementById("team-score-name-b");
   const teamScoreRoleB = document.getElementById("team-score-role-b");
   const teamScoreValB = document.getElementById("team-score-val-b");
-  const teamDuelBanner = document.getElementById("team-duel-banner");
+  const teamDuelBatterAvatar = document.getElementById("team-duel-batter-avatar");
+  const teamDuelBatter = document.getElementById("team-duel-batter");
+  const teamDuelBatterState = document.getElementById("team-duel-batter-state");
+  const teamDuelBowlerAvatar = document.getElementById("team-duel-bowler-avatar");
+  const teamDuelBowler = document.getElementById("team-duel-bowler");
+  const teamDuelBowlerState = document.getElementById("team-duel-bowler-state");
+
+  function renderDuelAvatar(el, name, avatarUrl) {
+    if (!el) return;
+    el.textContent = "";
+    if (avatarUrl) {
+      const img = document.createElement("img");
+      img.src = avatarUrl;
+      img.alt = name || "Player";
+      el.appendChild(img);
+    } else {
+      el.textContent = (name || "U").trim().charAt(0).toUpperCase() || "U";
+    }
+  }
 
   const teamTimerLabel = document.getElementById("team-timer-label");
   const teamTimerValue = document.getElementById("team-timer-value");
   const teamTimerBar = document.getElementById("team-timer-bar");
+  const teamTimerLockMarker = document.getElementById("team-timer-lock-marker");
 
   const teamRevealPanel = document.getElementById("team-reveal-panel");
   const teamRevealWhoBat = document.getElementById("team-reveal-who-bat");
@@ -102,15 +126,23 @@
   let latestActiveUsers = [];
   let actionInFlight = false;
   let lastTeamSignature = "";
+  let lastAckedTeamRoundKey = "";
 
   function setChallengeMode(mode) {
+    const is1v1 = mode === "1v1";
     const isTeam = mode === "team";
-    challengeMode1v1.classList.toggle("is-active", !isTeam);
-    challengeMode1v1.setAttribute("aria-selected", String(!isTeam));
+    const isTournament = mode === "tournament";
+    challengeMode1v1.classList.toggle("is-active", is1v1);
+    challengeMode1v1.setAttribute("aria-selected", String(is1v1));
     challengeModeTeam.classList.toggle("is-active", isTeam);
     challengeModeTeam.setAttribute("aria-selected", String(isTeam));
-    challengePanel1v1.hidden = isTeam;
+    if (challengeModeTournament) {
+      challengeModeTournament.classList.toggle("is-active", isTournament);
+      challengeModeTournament.setAttribute("aria-selected", String(isTournament));
+    }
+    challengePanel1v1.hidden = !is1v1;
     challengePanelTeam.hidden = !isTeam;
+    if (challengePanelTournament) challengePanelTournament.hidden = !isTournament;
   }
 
   function makeBtn(label, className, onClick, disabled = false) {
@@ -133,10 +165,16 @@
       if (player) {
         const isMe = currentUser && player.id === currentUser.id;
         li.className = `slot-item${isMe ? " is-me" : ""}`;
+        const slotLeft = document.createElement("span");
+        slotLeft.className = "slot-left";
+        const slotAvatar = document.createElement("span");
+        slotAvatar.className = "brand-mark slot-avatar";
+        renderDuelAvatar(slotAvatar, player.name, player.avatarUrl);
         const nameSpan = document.createElement("span");
         nameSpan.className = "slot-name";
         nameSpan.textContent = `${idx + 1}. ${isMe ? `${player.name} (You)` : player.name}`;
-        li.appendChild(nameSpan);
+        slotLeft.append(slotAvatar, nameSpan);
+        li.appendChild(slotLeft);
 
         if (idx === 0) {
           const capTag = document.createElement("span");
@@ -189,7 +227,7 @@
       meta.className = "user-meta";
       const avatar = document.createElement("div");
       avatar.className = "brand-mark sm";
-      avatar.textContent = (user.name || "U").trim().charAt(0).toUpperCase();
+      renderDuelAvatar(avatar, user.name, user.avatarUrl);
       const text = document.createElement("div");
       text.className = "user-text";
       const title = document.createElement("div");
@@ -288,13 +326,16 @@
     const now = host.getServerNow();
     const durationMs = (game.config && game.config.roundDurationMs) || 10000;
     const lockRemainingMs = (game.config && game.config.lockRemainingMs) || 3000;
+    if (teamTimerLockMarker) {
+      teamTimerLockMarker.style.left = `${Math.min(80, Math.max(5, (lockRemainingMs / durationMs) * 100))}%`;
+    }
 
     if (game.roundPhase === "reveal") {
       const rem = Math.max(0, (game.revealEndsAt || 0) - now);
       teamTimerLabel.textContent = "Next ball in...";
       teamTimerLabel.classList.remove("is-locked");
       teamTimerValue.textContent = `${(rem / 1000).toFixed(1)}s`;
-      teamTimerBar.style.width = `${Math.min(100, (rem / durationMs) * 100)}%`;
+      teamTimerBar.style.width = `${Math.min(100, (rem / Math.max(1000, lockRemainingMs)) * 100)}%`;
       teamTimerBar.className = "timer-bar is-warn";
       teamDigitButtons.forEach((b) => {
         b.disabled = true;
@@ -302,8 +343,22 @@
       return;
     }
 
+    if (game.selectionSyncAt && now < game.selectionSyncAt) {
+      teamTimerLabel.textContent = "Syncing players… get ready!";
+      teamTimerLabel.classList.remove("is-locked");
+      teamTimerValue.textContent = `${(durationMs / 1000).toFixed(1)}s`;
+      teamTimerBar.style.width = "100%";
+      teamTimerBar.className = "timer-bar";
+      const canPick = (game.isActiveBatter || game.isActiveBowler) && !game.myPick;
+      teamDigitButtons.forEach((b) => {
+        b.disabled = !canPick;
+      });
+      return;
+    }
+
     const rem = Math.max(0, (game.roundEndsAt || 0) - now);
-    const locked = now >= (game.roundPickDeadlineAt || 0) || rem <= lockRemainingMs;
+    const deadline = game.selectionDeadlineAt || game.roundPickDeadlineAt || 0;
+    const locked = now >= deadline || rem <= lockRemainingMs;
     teamTimerValue.textContent = `${(rem / 1000).toFixed(1)}s`;
     teamTimerBar.style.width = `${Math.min(100, (rem / durationMs) * 100)}%`;
 
@@ -312,14 +367,14 @@
       teamTimerLabel.classList.add("is-locked");
       teamTimerBar.className = "timer-bar is-danger";
     } else if (rem <= lockRemainingMs + 2000) {
-      teamTimerLabel.textContent = "Hurry! Locks at 3.0s remaining";
+      teamTimerLabel.textContent = `Hurry! Locks at ${(lockRemainingMs / 1000).toFixed(1)}s remaining`;
       teamTimerLabel.classList.remove("is-locked");
       teamTimerBar.className = "timer-bar is-warn";
     } else {
       teamTimerLabel.textContent =
         game.isActiveBatter || game.isActiveBowler
-          ? "Pick before 3.0s left (else random)"
-          : "Players picking before 3.0s left...";
+          ? `Pick before ${(lockRemainingMs / 1000).toFixed(1)}s left (else random)`
+          : `Players picking before ${(lockRemainingMs / 1000).toFixed(1)}s left...`;
       teamTimerLabel.classList.remove("is-locked");
       teamTimerBar.className = "timer-bar";
     }
@@ -355,11 +410,15 @@
       host.setBanner(teamAlert, room.closeReason, "info");
     }
 
+    const isOrg = Boolean(currentUser && currentUser.role === "organiser");
+    teamAdminBar.hidden = !isOrg || (room.status !== "open" && room.status !== "playing");
+
     const sig = JSON.stringify({
       status: room.status,
       teams: room.teams,
       invitedUserIds: room.invitedUserIds,
       activeCount: latestActiveUsers.length,
+      activeUsersAvatars: latestActiveUsers.map((u) => u.avatarUrl || "").join("|"),
       game: room.game
         ? {
             phase: room.game.phase,
@@ -369,8 +428,13 @@
             inningsBalls: room.game.inningsBalls,
             round: room.game.round,
             roundPhase: room.game.roundPhase,
+            selectionSyncAt: room.game.selectionSyncAt || 0,
+            selectionDeadlineAt: room.game.selectionDeadlineAt || room.game.roundPickDeadlineAt || 0,
+            roundEndsAt: room.game.roundEndsAt || 0,
             activeBatterId: room.game.activeBatterId,
             activeBowlerId: room.game.activeBowlerId,
+            activeBatterAvatarUrl: room.game.activeBatterAvatarUrl || "",
+            activeBowlerAvatarUrl: room.game.activeBowlerAvatarUrl || "",
             pendingBowlerId: room.game.pendingBowlerId,
             declinedBowlerIds: room.game.declinedBowlerIds,
             myPick: room.game.myPick,
@@ -470,68 +534,113 @@
 
       if (g.phase === "select_batter") {
         teamCaptainTitle.textContent = "Choose Next Batter";
-        if (g.isBattingCaptain) {
-          teamCaptainMessage.textContent = `Wicket fell! Pick the next batter for ${battingTeam.name}.`;
-          for (const batter of g.availableBatters || []) {
-            const li = document.createElement("li");
-            li.className = "user-row";
-            const meta = document.createElement("div");
-            meta.className = "user-meta";
-            const title = document.createElement("div");
-            title.className = "user-title";
-            title.textContent = batter.name;
-            meta.appendChild(title);
-            const pickBtn = makeBtn("Send In", "btn-primary btn-sm", () =>
-              sendTeamGameAction("select-batter", { playerId: batter.id })
+        teamCaptainMessage.textContent = g.isBattingCaptain
+          ? `Wicket fell! Pick the next batter for ${battingTeam.name}.`
+          : `${battingTeam.name}'s Captain is choosing the next batter (live view):`;
+        for (const batter of g.availableBatters || []) {
+          const li = document.createElement("li");
+          li.className = "user-row";
+          const meta = document.createElement("div");
+          meta.className = "user-meta";
+          const bAvatar = document.createElement("div");
+          bAvatar.className = "brand-mark sm";
+          renderDuelAvatar(bAvatar, batter.name, batter.avatarUrl);
+          const copy = document.createElement("div");
+          copy.className = "user-text";
+          const title = document.createElement("div");
+          title.className = "user-title";
+          title.textContent =
+            currentUser && batter.id === currentUser.id ? `${batter.name} (You)` : batter.name;
+          const sub = document.createElement("div");
+          sub.className = "user-sub";
+          sub.textContent = "Ready to bat";
+          copy.append(title, sub);
+          meta.append(bAvatar, copy);
+          if (g.isBattingCaptain) {
+            li.append(
+              meta,
+              makeBtn("Send In", "btn-primary btn-sm", () =>
+                sendTeamGameAction("select-batter", { playerId: batter.id })
+              )
             );
-            li.append(meta, pickBtn);
-            teamCaptainOptions.appendChild(li);
+          } else {
+            const chip = document.createElement("span");
+            chip.className = "pill pill-accent";
+            chip.textContent = "Candidate";
+            li.append(meta, chip);
           }
-        } else {
-          teamCaptainMessage.textContent = `Waiting for ${battingTeam.name}'s Captain to choose the next batter...`;
+          teamCaptainOptions.appendChild(li);
         }
       } else if (g.phase === "select_bowler") {
         const nextOverNum = Math.floor((g.inningsBalls || 0) / 6) + 1;
         teamCaptainTitle.textContent = `Over ${nextOverNum} — Choose Bowler`;
-        if (g.isBowlingCaptain) {
-          const declinedCount = (g.declinedBowlerIds || []).length;
-          teamCaptainMessage.textContent =
-            declinedCount > 0
-              ? `A teammate declined to bowl. Choose a different bowler for ${bowlingTeam.name}.`
-              : `Over complete! Choose who bowls Over ${nextOverNum} for ${bowlingTeam.name}.`;
-          for (const bowler of g.availableBowlers || []) {
-            const li = document.createElement("li");
-            li.className = "user-row";
-            const meta = document.createElement("div");
-            meta.className = "user-meta";
-            const copy = document.createElement("div");
-            copy.className = "user-text";
-            const title = document.createElement("div");
-            title.className = "user-title";
-            title.textContent =
-              currentUser && bowler.id === currentUser.id ? `${bowler.name} (You)` : bowler.name;
-            const sub = document.createElement("div");
-            sub.className = "user-sub";
-            sub.textContent = bowler.declined ? "Declined this over" : "Available";
-            copy.append(title, sub);
-            meta.appendChild(copy);
-            const btn = makeBtn(
-              bowler.declined ? "Declined" : "Ask to Bowl",
-              bowler.declined ? "btn-secondary btn-sm" : "btn-primary btn-sm",
-              () => sendTeamGameAction("select-bowler", { playerId: bowler.id }),
-              bowler.declined
+        const declinedCount = (g.declinedBowlerIds || []).length;
+        teamCaptainMessage.textContent = g.isBowlingCaptain
+          ? declinedCount > 0
+            ? `A teammate declined to bowl. Choose a different bowler for ${bowlingTeam.name}.`
+            : `Over complete! Choose who bowls Over ${nextOverNum} for ${bowlingTeam.name}.`
+          : `${bowlingTeam.name}'s Captain is picking a bowler for Over ${nextOverNum} (live view):`;
+        for (const bowler of g.availableBowlers || []) {
+          const li = document.createElement("li");
+          li.className = "user-row";
+          const meta = document.createElement("div");
+          meta.className = "user-meta";
+          const wAvatar = document.createElement("div");
+          wAvatar.className = "brand-mark sm";
+          renderDuelAvatar(wAvatar, bowler.name, bowler.avatarUrl);
+          const copy = document.createElement("div");
+          copy.className = "user-text";
+          const title = document.createElement("div");
+          title.className = "user-title";
+          title.textContent =
+            currentUser && bowler.id === currentUser.id ? `${bowler.name} (You)` : bowler.name;
+          const sub = document.createElement("div");
+          sub.className = "user-sub";
+          sub.textContent = bowler.declined ? "Declined this over" : "Available";
+          copy.append(title, sub);
+          meta.append(wAvatar, copy);
+          if (g.isBowlingCaptain) {
+            li.append(
+              meta,
+              makeBtn(
+                bowler.declined ? "Declined" : "Ask to Bowl",
+                bowler.declined ? "btn-secondary btn-sm" : "btn-primary btn-sm",
+                () => sendTeamGameAction("select-bowler", { playerId: bowler.id }),
+                bowler.declined
+              )
             );
-            li.append(meta, btn);
-            teamCaptainOptions.appendChild(li);
+          } else {
+            const chip = document.createElement("span");
+            chip.className = `pill ${bowler.declined ? "pill-muted" : "pill-accent"}`;
+            chip.textContent = bowler.declined ? "Declined" : "Available";
+            li.append(meta, chip);
           }
-        } else {
-          teamCaptainMessage.textContent = `Waiting for ${bowlingTeam.name}'s Captain to select the bowler for Over ${nextOverNum}...`;
+          teamCaptainOptions.appendChild(li);
         }
       } else {
         const nextOverNum = Math.floor((g.inningsBalls || 0) / 6) + 1;
         teamCaptainTitle.textContent = "Bowling Request";
+        teamCaptainMessage.textContent = g.isPendingBowler
+          ? `${bowlingTeam.name}'s Captain wants you to bowl Over ${nextOverNum}!`
+          : `${bowlingTeam.name}'s Captain requested ${g.pendingBowlerName} to bowl Over ${nextOverNum} — waiting for response...`;
+        const reqRow = document.createElement("li");
+        reqRow.className = "user-row is-invite";
+        const rMeta = document.createElement("div");
+        rMeta.className = "user-meta";
+        const rAvatar = document.createElement("div");
+        rAvatar.className = "brand-mark sm";
+        renderDuelAvatar(rAvatar, g.pendingBowlerName, g.pendingBowlerAvatarUrl);
+        const rTitle = document.createElement("div");
+        rTitle.className = "user-title";
+        rTitle.textContent = `Requested: ${g.pendingBowlerName}`;
+        rMeta.append(rAvatar, rTitle);
+        const rPill = document.createElement("span");
+        rPill.className = "pill pill-warn";
+        rPill.textContent = "Pending";
+        reqRow.append(rMeta, rPill);
+        teamCaptainOptions.appendChild(reqRow);
+
         if (g.isPendingBowler) {
-          teamCaptainMessage.textContent = `${bowlingTeam.name}'s Captain wants you to bowl Over ${nextOverNum}!`;
           teamCaptainActions.append(
             makeBtn("OK (Accept)", "btn-primary btn-lg", () =>
               sendTeamGameAction("respond-bowler", { accept: true })
@@ -540,8 +649,6 @@
               sendTeamGameAction("respond-bowler", { accept: false })
             )
           );
-        } else {
-          teamCaptainMessage.textContent = `Waiting for ${g.pendingBowlerName} to accept or decline bowling Over ${nextOverNum}...`;
         }
       }
       return;
@@ -569,7 +676,15 @@
       teamScoreRoleB.textContent = !aBatting ? "BAT" : "BOWL";
       teamScoreRoleB.className = `role-badge${!aBatting ? "" : " is-bowl"}`;
 
-      teamDuelBanner.textContent = `Bat: ${g.activeBatterName} vs Bowl: ${g.activeBowlerName}`;
+      const psHero = g.activePickStatuses || {};
+      renderDuelAvatar(teamDuelBatterAvatar, g.activeBatterName, g.activeBatterAvatarUrl);
+      teamDuelBatter.textContent = g.activeBatterName || "-";
+      teamDuelBatterState.textContent = psHero.batterPicked ? "Locked in" : "Picking…";
+      teamDuelBatter.parentElement.classList.toggle("is-locked", Boolean(psHero.batterPicked));
+      renderDuelAvatar(teamDuelBowlerAvatar, g.activeBowlerName, g.activeBowlerAvatarUrl);
+      teamDuelBowler.textContent = g.activeBowlerName || "-";
+      teamDuelBowlerState.textContent = psHero.bowlerPicked ? "Locked in" : "Picking…";
+      teamDuelBowler.parentElement.classList.toggle("is-locked", Boolean(psHero.bowlerPicked));
 
       const showReveal = g.roundPhase === "reveal" && g.lastRoundResult;
       teamRevealPanel.hidden = !showReveal;
@@ -625,6 +740,28 @@
 
       renderBallHistory(teamHistoryStrip, g.ballHistory);
       updateTeamTimer();
+
+      if ((g.isActiveBatter || g.isActiveBowler) && g.roundPhase === "picking" && room.status === "playing") {
+        const roundKey = `${room.id}:${g.round}`;
+        const readyIds = Array.isArray(g.ballReadyIds) ? g.ballReadyIds : [];
+        if (
+          currentUser &&
+          lastAckedTeamRoundKey !== roundKey &&
+          !readyIds.includes(currentUser.id) &&
+          g.selectionSyncAt &&
+          host.getServerNow() < g.selectionSyncAt
+        ) {
+          lastAckedTeamRoundKey = roundKey;
+          host
+            .apiRequest(`/api/team-rooms/${encodeURIComponent(room.id)}/game/ball-ready`, {
+              method: "POST",
+            })
+            .then((res) => {
+              if (res && res.room) renderTeamRoom(res.room);
+            })
+            .catch(() => {});
+        }
+      }
       return;
     }
 
@@ -821,6 +958,43 @@
 
     teamDoneBtn.addEventListener("click", () => closeToHub());
 
+    teamAdminCancelBtn.addEventListener("click", () => {
+      if (!currentTeamRoom) return;
+      const [tA, tB] = currentTeamRoom.teams;
+      host.openAdminCancelModal({
+        title: "Cancel Team Fight",
+        description: `Cancel ${tA.name} vs ${tB.name}?`,
+        onConfirm: async (reason) => {
+          const res = await host.apiRequest(
+            `/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}/admin/cancel`,
+            { method: "POST", body: JSON.stringify({ reason }) }
+          );
+          if (res.room) renderTeamRoom(res.room);
+        },
+      });
+    });
+
+    teamAdminDecideBtn.addEventListener("click", () => {
+      if (!currentTeamRoom) return;
+      const [tA, tB] = currentTeamRoom.teams;
+      host.openAdminDecideModal({
+        title: "Declare Team Result",
+        description: `${tA.name} vs ${tB.name}`,
+        options: [
+          { label: `${tA.name} Wins`, value: tA.id },
+          { label: `${tB.name} Wins`, value: tB.id },
+          { label: "Declare Tie", value: null },
+        ],
+        onConfirm: async (winnerTeamId, reason) => {
+          const res = await host.apiRequest(
+            `/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}/admin/decide`,
+            { method: "POST", body: JSON.stringify({ winnerTeamId, reason }) }
+          );
+          if (res.room) renderTeamRoom(res.room);
+        },
+      });
+    });
+
     teamDigitButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
         const num = Number(btn.dataset.num);
@@ -835,6 +1009,7 @@
     init,
     show,
     hide,
+    setChallengeMode,
     renderTeamRoom,
     renderLobbyData,
     openRoomById,

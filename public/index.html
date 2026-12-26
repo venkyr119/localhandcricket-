@@ -9,8 +9,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Local Hand Cricket</title>
-    <link rel="stylesheet" href="/styles.css" />
-    <link rel="stylesheet" href="/animations.css" />
+    <link rel="stylesheet" href="/styles.css?v=20261227e" />
+    <link rel="stylesheet" href="/animations.css?v=20261227e" />
   </head>
   <body>
     <main id="shell" class="shell">
@@ -165,11 +165,14 @@
           <div class="brand-compact">
             <div id="user-avatar" class="brand-mark avatar" aria-hidden="true">U</div>
             <div class="brand-copy">
-              <h1 id="user-name">User</h1>
+              <div class="user-title-inline">
+                <h1 id="user-name">User</h1>
+                <span id="user-role-pill" class="role-pill">Player</span>
+              </div>
               <p id="user-email" class="subtitle">-</p>
             </div>
           </div>
-          <button id="logout-btn" class="btn-secondary btn-sm" type="button">Log out</button>
+          <button id="header-profile-btn" class="btn-secondary btn-sm" type="button">Profile</button>
         </header>
 
         <div class="app-scroll">
@@ -200,9 +203,9 @@
             </div>
           </div>
 
-          <!-- Page: Challenge (1v1 + Team Fight) -->
+          <!-- Page: Challenge (1v1 + Team Fight + Tournament) -->
           <div id="page-challenge" class="app-page" hidden>
-            <div class="tabs mode-tabs" role="tablist" aria-label="Challenge mode">
+            <div class="tabs mode-tabs mode-tabs-3" role="tablist" aria-label="Challenge mode">
               <button
                 id="challenge-mode-1v1"
                 class="tab is-active"
@@ -220,6 +223,15 @@
                 aria-selected="false"
               >
                 Team Fight
+              </button>
+              <button
+                id="challenge-mode-tournament"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                Tournament
               </button>
             </div>
 
@@ -275,11 +287,51 @@
                 </p>
               </div>
             </div>
+
+            <div id="challenge-panel-tournament" hidden>
+              <form id="create-tournament-form" class="team-create-card" novalidate hidden>
+                <div class="section-head">
+                  <h2>Create Tournament</h2>
+                  <span class="pill pill-warn">ORGANISER</span>
+                </div>
+                <div class="team-name-inputs">
+                  <input
+                    id="tournament-name-input"
+                    type="text"
+                    maxlength="48"
+                    placeholder="Tournament name (e.g. Cup 2026)"
+                    required
+                  />
+                  <select id="tournament-format-input" class="role-select">
+                    <option value="1v1">1 vs 1 Format</option>
+                    <option value="team">Team Fight Format</option>
+                  </select>
+                </div>
+                <button id="create-tournament-btn" class="btn-primary btn-sm" type="submit">
+                  + Create Tournament
+                </button>
+              </form>
+
+              <p id="organiser-only-hint" class="captain-note" hidden>
+                Only <strong>Organisers</strong> can create tournaments and schedule matches.
+              </p>
+
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Tournaments</h2>
+                  <span id="tournaments-count" class="pill pill-muted">0</span>
+                </div>
+                <div id="tournaments-list" class="tournaments-list"></div>
+                <p id="empty-tournaments" class="empty-state">
+                  No tournaments created yet.
+                </p>
+              </div>
+            </div>
           </div>
 
-          <!-- Page: Records (Separate 1v1 & Team Match History + Captain Stats) -->
+          <!-- Page: Records & History (Merged: 1v1, Team Fight, Tournament & All History) -->
           <div id="page-records" class="app-page" hidden>
-            <div class="tabs mode-tabs" role="tablist" aria-label="Records mode">
+            <div class="tabs mode-tabs mode-tabs-4" role="tablist" aria-label="Records and History">
               <button
                 id="records-tab-1v1"
                 class="tab is-active"
@@ -296,7 +348,25 @@
                 role="tab"
                 aria-selected="false"
               >
-                Team Fight
+                Teams
+              </button>
+              <button
+                id="records-tab-tournament"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                Tourney
+              </button>
+              <button
+                id="records-tab-all"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                History
               </button>
             </div>
 
@@ -383,10 +453,139 @@
                 </p>
               </div>
             </div>
+
+            <div id="records-panel-tournament" hidden>
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Top Tournament Players</h2>
+                </div>
+                <div id="tournament-top-grid" class="top-players-grid"></div>
+                <p id="empty-tournament-top" class="empty-state">
+                  No completed tournament matches yet.
+                </p>
+              </div>
+
+              <div class="section-block">
+                <div class="section-head">
+                  <h2>Tournament Match History</h2>
+                  <span id="tournament-history-count" class="pill pill-muted">0 matches</span>
+                </div>
+                <p class="tap-hint">Tap any match to view the Cricbuzz-style scorecard.</p>
+                <div id="tournament-history-table-wrap" class="table-wrap" hidden>
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Match</th>
+                        <th>Scores</th>
+                        <th>Winner</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tournament-records-history-body"></tbody>
+                  </table>
+                </div>
+                <p id="empty-tournament-records-history" class="empty-state">
+                  No tournament matches recorded yet.
+                </p>
+              </div>
+            </div>
+
+            <div id="records-panel-all" hidden>
+              <div class="filter-pills" role="tablist" aria-label="Filter history">
+                <button class="filter-pill is-active" type="button" data-hfilter="all">All</button>
+                <button class="filter-pill" type="button" data-hfilter="1v1">1 vs 1</button>
+                <button class="filter-pill" type="button" data-hfilter="team">Team Fight</button>
+                <button class="filter-pill" type="button" data-hfilter="tournament">Tournament</button>
+              </div>
+              <p class="tap-hint">Tap any completed match for over-by-over Cricbuzz scorecard.</p>
+              <div id="all-history-list" class="history-cards-list"></div>
+              <p id="empty-all-history" class="empty-state">
+                No completed matches in this category yet.
+              </p>
+            </div>
           </div>
 
-          <!-- Page: My Stats (Combined 1v1 + Team Fight + Bowling Economy + Captain Stats) -->
-          <div id="page-mystats" class="app-page" hidden>
+          <!-- Page: Players Directory (All Registered Users & Roles) -->
+          <div id="page-players" class="app-page" hidden>
+            <div class="section-head">
+              <h2>Players Directory</h2>
+              <span id="players-count" class="pill pill-muted">0 total</span>
+            </div>
+            <div class="filter-pills" role="tablist" aria-label="Filter players by role">
+              <button class="filter-pill players-filter-pill is-active" type="button" data-rfilter="all">All</button>
+              <button class="filter-pill players-filter-pill" type="button" data-rfilter="organiser">Organisers</button>
+              <button class="filter-pill players-filter-pill" type="button" data-rfilter="player">Players</button>
+            </div>
+            <ul id="players-directory-list" class="user-list"></ul>
+            <p id="empty-players-directory" class="empty-state" hidden>
+              No registered users match this filter.
+            </p>
+          </div>
+
+          <!-- Page: Profile (Read-only Details Card, Photo Upload, My Stats, Logout) -->
+          <div id="page-profile" class="app-page" hidden>
+            <div class="tabs mode-tabs" role="tablist" aria-label="Profile tabs">
+              <button id="profile-tab-account" class="tab is-active" type="button">Account</button>
+              <button id="profile-tab-stats" class="tab" type="button">My Stats</button>
+            </div>
+
+            <div id="profile-panel-account">
+              <div id="profile-alert" class="alert" role="status" hidden></div>
+
+              <div class="profile-details-card">
+                <div class="profile-hero">
+                  <div id="profile-avatar-preview" class="brand-mark avatar-lg">U</div>
+                  <div class="profile-hero-actions">
+                    <label class="btn-secondary btn-sm file-label">
+                      Change Photo
+                      <input id="avatar-file-input" type="file" accept="image/*" hidden />
+                    </label>
+                    <button id="avatar-remove-btn" class="btn-secondary btn-sm" type="button" hidden>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                <dl class="profile-readonly-list">
+                  <div class="profile-readonly-row">
+                    <dt>Name</dt>
+                    <dd id="profile-name-display">-</dd>
+                  </div>
+                  <div class="profile-readonly-row">
+                    <dt>Email</dt>
+                    <dd id="profile-email-display">-</dd>
+                  </div>
+                  <div class="profile-readonly-row">
+                    <dt>Role</dt>
+                    <dd><span id="profile-role-badge" class="role-pill">Player</span></dd>
+                  </div>
+                </dl>
+
+                <button id="logout-btn" class="btn-secondary btn-danger-outline" type="button">
+                  Log out
+                </button>
+              </div>
+
+              <!-- Organiser-only Global App Timer Setting -->
+              <div id="organiser-timer-card" class="timer-settings-card" hidden>
+                <div class="section-head">
+                  <h2>App Timer</h2>
+                  <span class="pill pill-warn">ORGANISER</span>
+                </div>
+                <p class="timer-settings-hint">
+                  Global selection timer for all matches (3s warning &amp; result display stays fixed).
+                </p>
+                <div class="timer-preset-grid" role="group" aria-label="App timer presets">
+                  <button class="timer-preset-btn" type="button" data-sec="10">10 sec</button>
+                  <button class="timer-preset-btn" type="button" data-sec="15">15 sec</button>
+                  <button class="timer-preset-btn" type="button" data-sec="20">20 sec</button>
+                  <button class="timer-preset-btn" type="button" data-sec="30">30 sec</button>
+                </div>
+                <p id="timer-settings-status" class="timer-settings-status" hidden></p>
+              </div>
+            </div>
+
+            <div id="profile-panel-stats" hidden>
             <div class="stats-grid stats-grid-5">
               <div class="stat-card">
                 <span class="stat-label">Total Runs</span>
@@ -405,7 +604,7 @@
                 <strong id="stat-economy" class="stat-value">0.00</strong>
               </div>
               <div class="stat-card stat-card-wide">
-                <span class="stat-label">Wins (1v1 + Team)</span>
+                <span class="stat-label">Wins (All Modes)</span>
                 <strong id="stat-wins" class="stat-value">0</strong>
               </div>
             </div>
@@ -479,10 +678,11 @@
                 You haven't completed any matches yet.
               </p>
             </div>
+            </div>
           </div>
         </div>
 
-        <nav class="global-nav bottom-nav" aria-label="Primary navigation">
+        <nav class="global-nav bottom-nav bottom-nav-5" aria-label="Primary navigation">
           <button class="nav-btn is-active" type="button" data-page="home">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z" />
@@ -498,17 +698,23 @@
             </span>
             <span>Challenge</span>
           </button>
-          <button class="nav-btn" type="button" data-page="records">
+          <button class="nav-btn" type="button" data-page="records" aria-label="Records and History">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M7 4h10v3a5 5 0 0 1-10 0V4Zm-2 1h2v2a3 3 0 0 1-2-2Zm14 0h-2v2a3 3 0 0 0 2-2ZM11 13h2v4h3v2H8v-2h3v-4Z" />
             </svg>
             <span>Records</span>
           </button>
-          <button class="nav-btn" type="button" data-page="mystats">
+          <button class="nav-btn" type="button" data-page="players" aria-label="Players Directory">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 19h16v2H4v-2Zm2-7h3v6H6v-6Zm5-5h3v11h-3V7Zm5 3h3v8h-3v-8Z" />
+              <path d="M16 11a3.5 3.5 0 1 0-3.5-3.5A3.5 3.5 0 0 0 16 11Zm-8 0a3.5 3.5 0 1 0-3.5-3.5A3.5 3.5 0 0 0 8 11Zm0 2c-2.67 0-6 1.34-6 4v2h12v-2c0-2.66-3.33-4-6-4Zm8 0c-.29 0-.62.02-.97.05A4.77 4.77 0 0 1 17 17v2h5v-2c0-2.66-3.33-4-6-4Z" />
             </svg>
-            <span>My Stats</span>
+            <span>Players</span>
+          </button>
+          <button class="nav-btn" type="button" data-page="profile">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 12a4.5 4.5 0 1 0-4.5-4.5A4.5 4.5 0 0 0 12 12Zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5Z" />
+            </svg>
+            <span>Profile</span>
           </button>
         </nav>
       </section>
@@ -531,6 +737,14 @@
         </header>
 
         <div id="room-alert" class="alert" role="status" hidden></div>
+
+        <div id="solo-admin-bar" class="admin-control-bar" hidden>
+          <span class="pill pill-warn">ORGANISER</span>
+          <div class="admin-control-actions">
+            <button id="solo-admin-decide-btn" class="btn-secondary btn-sm" type="button">Declare Result</button>
+            <button id="solo-admin-cancel-btn" class="btn-secondary btn-sm btn-danger-outline" type="button">Cancel Match</button>
+          </div>
+        </div>
 
         <!-- Phase: Toss (flip / call / result) -->
         <div id="toss-stage" class="game-stage" hidden>
@@ -563,31 +777,67 @@
             <span id="target-badge" class="pill pill-warn" hidden>Target: -</span>
           </div>
 
-          <div class="scoreboard">
-            <div id="score-card-me" class="score-card">
-              <div class="score-top">
-                <span id="score-name-me" class="score-name">You</span>
-                <span id="score-role-me" class="role-badge">BAT</span>
+          <div class="live-score-strip">
+            <div id="score-card-me" class="strip-side">
+              <div class="strip-top">
+                <span id="score-name-me" class="strip-name">You</span>
+                <span id="score-role-me" class="role-badge" hidden>BAT</span>
               </div>
-              <div id="score-val-me" class="score-value">0</div>
+              <div id="score-val-me" class="strip-score">0</div>
               <div class="default-meter" title="Consecutive default picks (3 = forfeit)">
                 <span class="default-label">Misses</span>
                 <span id="defaults-me" class="default-dots"></span>
               </div>
             </div>
 
-            <div class="score-vs">VS</div>
+            <div class="strip-divider" aria-hidden="true"></div>
 
-            <div id="score-card-opp" class="score-card">
-              <div class="score-top">
-                <span id="score-name-opp" class="score-name">Opponent</span>
-                <span id="score-role-opp" class="role-badge is-bowl">BOWL</span>
+            <div id="score-card-opp" class="strip-side is-right">
+              <div class="strip-top">
+                <span id="score-role-opp" class="role-badge is-bowl" hidden>BOWL</span>
+                <span id="score-name-opp" class="strip-name">Opponent</span>
               </div>
-              <div id="score-val-opp" class="score-value">0</div>
+              <div id="score-val-opp" class="strip-score">0</div>
               <div class="default-meter" title="Consecutive default picks (3 = forfeit)">
                 <span class="default-label">Misses</span>
                 <span id="defaults-opp" class="default-dots"></span>
               </div>
+            </div>
+          </div>
+
+          <div id="solo-duel-banner" class="duel-arena">
+            <div class="duel-fighter is-batter">
+              <div class="duel-avatar-wrap">
+                <div id="solo-duel-batter-avatar" class="brand-mark duel-avatar-lg" aria-hidden="true">-</div>
+                <span class="duel-symbol-badge is-bat" title="Batting" aria-label="Batter">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <g transform="rotate(42 12 12)">
+                      <rect x="9" y="2.5" width="6" height="12.5" rx="1.6" />
+                      <rect x="10.8" y="14.5" width="2.4" height="7" rx="1" />
+                    </g>
+                  </svg>
+                </span>
+              </div>
+              <strong id="solo-duel-batter" class="duel-fighter-name">-</strong>
+              <span class="duel-role-tag is-bat">BATTER</span>
+              <span id="solo-duel-batter-state" class="duel-state">Picking…</span>
+            </div>
+
+            <div class="duel-vs-pill" aria-hidden="true">VS</div>
+
+            <div class="duel-fighter is-bowler">
+              <div class="duel-avatar-wrap">
+                <div id="solo-duel-bowler-avatar" class="brand-mark duel-avatar-lg" aria-hidden="true">-</div>
+                <span class="duel-symbol-badge is-bowl" title="Bowling" aria-label="Bowler">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8.5" />
+                    <path d="M7.5 6.8c2.6 2.8 2.6 7.6 0 10.4M16.5 6.8c-2.6 2.8-2.6 7.6 0 10.4" class="seam" />
+                  </svg>
+                </span>
+              </div>
+              <strong id="solo-duel-bowler" class="duel-fighter-name">-</strong>
+              <span class="duel-role-tag is-bowl">BOWLER</span>
+              <span id="solo-duel-bowler-state" class="duel-state">Picking…</span>
             </div>
           </div>
 
@@ -599,7 +849,7 @@
             </div>
             <div class="timer-track">
               <div id="timer-bar" class="timer-bar"></div>
-              <div class="timer-lock-marker" title="Selection locks at 3s remaining"></div>
+              <div id="timer-lock-marker" class="timer-lock-marker" title="Selection locks at 3s remaining"></div>
             </div>
           </div>
 
@@ -687,6 +937,14 @@
 
         <div id="team-alert" class="alert" role="status" hidden></div>
 
+        <div id="team-admin-bar" class="admin-control-bar" hidden>
+          <span class="pill pill-warn">ORGANISER</span>
+          <div class="admin-control-actions">
+            <button id="team-admin-decide-btn" class="btn-secondary btn-sm" type="button">Declare Result</button>
+            <button id="team-admin-cancel-btn" class="btn-secondary btn-sm btn-danger-outline" type="button">Cancel Match</button>
+          </div>
+        </div>
+
         <!-- Team Lobby: 8 Slots per Team + Invites + Start Button -->
         <div id="team-lobby-stage" class="app-scroll" hidden>
           <p class="captain-note">Slot 1 on each team is the <strong>Captain</strong> (toss, next batter &amp; bowler controls).</p>
@@ -744,25 +1002,61 @@
             <span id="team-target-badge" class="pill pill-warn" hidden>Target: -</span>
           </div>
 
-          <div class="scoreboard">
-            <div id="team-score-card-a" class="score-card">
-              <div class="score-top">
-                <span id="team-score-name-a" class="score-name">Team A</span>
-                <span id="team-score-role-a" class="role-badge">BAT</span>
+          <div class="live-score-strip">
+            <div id="team-score-card-a" class="strip-side">
+              <div class="strip-top">
+                <span id="team-score-name-a" class="strip-name">Team A</span>
+                <span id="team-score-role-a" class="role-badge" hidden>BAT</span>
               </div>
-              <div id="team-score-val-a" class="score-value">0/0</div>
+              <div id="team-score-val-a" class="strip-score">0/0</div>
             </div>
-            <div class="score-vs">VS</div>
-            <div id="team-score-card-b" class="score-card">
-              <div class="score-top">
-                <span id="team-score-name-b" class="score-name">Team B</span>
-                <span id="team-score-role-b" class="role-badge is-bowl">BOWL</span>
+
+            <div class="strip-divider" aria-hidden="true"></div>
+
+            <div id="team-score-card-b" class="strip-side is-right">
+              <div class="strip-top">
+                <span id="team-score-role-b" class="role-badge is-bowl" hidden>BOWL</span>
+                <span id="team-score-name-b" class="strip-name">Team B</span>
               </div>
-              <div id="team-score-val-b" class="score-value">0/0</div>
+              <div id="team-score-val-b" class="strip-score">0/0</div>
             </div>
           </div>
 
-          <div id="team-duel-banner" class="duel-banner">-</div>
+          <div id="team-duel-banner" class="duel-arena">
+            <div class="duel-fighter is-batter">
+              <div class="duel-avatar-wrap">
+                <div id="team-duel-batter-avatar" class="brand-mark duel-avatar-lg" aria-hidden="true">-</div>
+                <span class="duel-symbol-badge is-bat" title="Batting" aria-label="Batter">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <g transform="rotate(42 12 12)">
+                      <rect x="9" y="2.5" width="6" height="12.5" rx="1.6" />
+                      <rect x="10.8" y="14.5" width="2.4" height="7" rx="1" />
+                    </g>
+                  </svg>
+                </span>
+              </div>
+              <strong id="team-duel-batter" class="duel-fighter-name">-</strong>
+              <span class="duel-role-tag is-bat">BATTER</span>
+              <span id="team-duel-batter-state" class="duel-state">Picking…</span>
+            </div>
+
+            <div class="duel-vs-pill" aria-hidden="true">VS</div>
+
+            <div class="duel-fighter is-bowler">
+              <div class="duel-avatar-wrap">
+                <div id="team-duel-bowler-avatar" class="brand-mark duel-avatar-lg" aria-hidden="true">-</div>
+                <span class="duel-symbol-badge is-bowl" title="Bowling" aria-label="Bowler">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8.5" />
+                    <path d="M7.5 6.8c2.6 2.8 2.6 7.6 0 10.4M16.5 6.8c-2.6 2.8-2.6 7.6 0 10.4" class="seam" />
+                  </svg>
+                </span>
+              </div>
+              <strong id="team-duel-bowler" class="duel-fighter-name">-</strong>
+              <span class="duel-role-tag is-bowl">BOWLER</span>
+              <span id="team-duel-bowler-state" class="duel-state">Picking…</span>
+            </div>
+          </div>
 
           <div class="timer-panel">
             <div class="timer-head">
@@ -771,7 +1065,7 @@
             </div>
             <div class="timer-track">
               <div id="team-timer-bar" class="timer-bar"></div>
-              <div class="timer-lock-marker"></div>
+              <div id="team-timer-lock-marker" class="timer-lock-marker" title="Selection locks at 3s remaining"></div>
             </div>
           </div>
 
@@ -914,13 +1208,70 @@
       </section>
     </main>
 
+    <!-- Organiser Match Decision Modal -->
+    <div id="admin-decide-modal" class="admin-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title" hidden>
+      <div class="admin-modal-card">
+        <div class="section-head">
+          <h2 id="admin-modal-title">Organiser Decision</h2>
+          <button id="admin-modal-close" class="btn-secondary btn-sm" type="button">Close</button>
+        </div>
+        <p id="admin-modal-desc" class="subtitle"></p>
+        <div id="admin-modal-options" class="admin-modal-options"></div>
+        <div class="field">
+          <label for="admin-modal-reason">Reason (optional)</label>
+          <input id="admin-modal-reason" type="text" maxlength="100" placeholder="e.g. Opponent disconnected / rule violation" />
+        </div>
+        <div id="admin-modal-actions" class="admin-modal-actions"></div>
+      </div>
+    </div>
+
+    <!-- Floating Global Live Chat (Fixed Right Side across all logged-in screens) -->
+    <button
+      id="chat-fab"
+      class="chat-fab"
+      type="button"
+      aria-label="Open global live chat"
+      hidden
+    >
+      <svg class="chat-fab-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.6A.8.8 0 0 1 4 19V5.5Z" />
+      </svg>
+      <span id="chat-fab-badge" class="chat-fab-badge" hidden>0</span>
+    </button>
+
+    <aside id="chat-panel" class="chat-panel" aria-label="Global Live Chat" hidden>
+      <header class="chat-header">
+        <div class="chat-header-title">
+          <span class="dot" aria-hidden="true"></span>
+          <strong>Global Live Chat</strong>
+        </div>
+        <button id="chat-close-btn" class="btn-secondary btn-sm" type="button">Close</button>
+      </header>
+      <div id="chat-messages" class="chat-messages"></div>
+      <p id="chat-empty" class="chat-empty">No messages yet. Say hello to everyone online!</p>
+      <p id="chat-error" class="chat-error" hidden></p>
+      <form id="chat-form" class="chat-form" novalidate>
+        <input
+          id="chat-input"
+          type="text"
+          maxlength="300"
+          autocomplete="off"
+          placeholder="Message everyone..."
+          required
+        />
+        <button id="chat-send-btn" class="btn-primary btn-sm" type="submit">Send</button>
+      </form>
+    </aside>
+
     <script src="/config.js"></script>
     <script src="/animations/animationConfig.js"></script>
     <script src="/animations/soundEffects.js"></script>
     <script src="/animations/wicketScene.js"></script>
     <script src="/animations/battingScene.js"></script>
     <script src="/animations/ballAnimationOverlay.js"></script>
-    <script src="/teamFight.js"></script>
-    <script src="/app.js"></script>
+    <script src="/chat.js?v=20261227e"></script>
+    <script src="/teamFight.js?v=20261227e"></script>
+    <script src="/tournaments.js?v=20261227e"></script>
+    <script src="/app.js?v=20261227e"></script>
   </body>
 </html>
