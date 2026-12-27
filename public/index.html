@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Local Hand Cricket</title>
-    <link rel="stylesheet" href="/styles.css?v=20261227e" />
+    <link rel="stylesheet" href="/styles.css?v=20261227g" />
     <link rel="stylesheet" href="/animations.css?v=20261227e" />
   </head>
   <body>
@@ -329,177 +329,110 @@
             </div>
           </div>
 
-          <!-- Page: Records & History (Merged: 1v1, Team Fight, Tournament & All History) -->
+          <!-- Page: Records (Cricbuzz-Style Format Tabs + Batting/Bowling Leaderboards + Match History) -->
           <div id="page-records" class="app-page" hidden>
-            <div class="tabs mode-tabs mode-tabs-4" role="tablist" aria-label="Records and History">
-              <button
-                id="records-tab-1v1"
-                class="tab is-active"
-                type="button"
-                role="tab"
-                aria-selected="true"
-              >
+            <div class="tabs mode-tabs mode-tabs-4" role="tablist" aria-label="Records format">
+              <button class="tab rec-format-tab is-active" type="button" role="tab" aria-selected="true" data-format="overall">
+                Overall
+              </button>
+              <button class="tab rec-format-tab" type="button" role="tab" aria-selected="false" data-format="1v1">
                 1 vs 1
               </button>
-              <button
-                id="records-tab-team"
-                class="tab"
-                type="button"
-                role="tab"
-                aria-selected="false"
-              >
-                Teams
+              <button class="tab rec-format-tab" type="button" role="tab" aria-selected="false" data-format="team">
+                Team Fight
               </button>
-              <button
-                id="records-tab-tournament"
-                class="tab"
-                type="button"
-                role="tab"
-                aria-selected="false"
-              >
-                Tourney
-              </button>
-              <button
-                id="records-tab-all"
-                class="tab"
-                type="button"
-                role="tab"
-                aria-selected="false"
-              >
-                History
+              <button class="tab rec-format-tab" type="button" role="tab" aria-selected="false" data-format="tournament">
+                Tournament
               </button>
             </div>
 
-            <div id="records-panel-1v1">
-              <div class="section-block">
-                <div class="section-head">
-                  <h2>Top 3 Players (by Avg)</h2>
-                </div>
-                <div id="top-players-grid" class="top-players-grid"></div>
-                <p id="empty-top-players" class="empty-state">
-                  No completed 1v1 matches yet. Finish a match to see the top 3 rankings!
-                </p>
-              </div>
+            <div class="cb-records-layout">
+              <aside class="cb-cat-sidebar" role="tablist" aria-label="Stat categories">
+                <div class="cb-cat-group-title">Batting</div>
+                <button class="cb-cat-btn is-active" type="button" role="tab" aria-selected="true" data-cat="most_runs">
+                  <span>Most Runs</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="highest_score">
+                  <span>Highest Score</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="best_avg">
+                  <span>Best Batting Avg</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="best_sr">
+                  <span>Best Strike Rate</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="most_hundreds">
+                  <span>Most Hundreds</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="most_fifties">
+                  <span>Most Fifties</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="most_sixes">
+                  <span>Most Sixes</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
 
-              <div class="section-block">
-                <div class="section-head">
-                  <h2>1 vs 1 Match History</h2>
-                  <span id="history-count" class="pill pill-muted">0 matches</span>
+                <div class="cb-cat-group-title">Bowling</div>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="most_wickets">
+                  <span>Most Wickets</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="best_bowl_avg">
+                  <span>Best Bowling Avg</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="cb-cat-btn" type="button" role="tab" aria-selected="false" data-cat="best_economy">
+                  <span>Best Economy</span><span class="cb-cat-arrow" aria-hidden="true">›</span>
+                </button>
+              </aside>
+
+              <div class="cb-board-panel">
+                <div class="cb-board-head">
+                  <h2 id="cb-cat-heading">Most Runs</h2>
+                  <span id="cb-cat-threshold" class="pill pill-muted" hidden></span>
                 </div>
-                <p class="tap-hint">Tap any match to view the Cricbuzz-style scorecard.</p>
-                <div id="history-table-wrap" class="table-wrap" hidden>
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Match</th>
-                        <th>Scores</th>
-                        <th>Winner</th>
-                      </tr>
-                    </thead>
-                    <tbody id="records-history-body"></tbody>
+                <div id="cb-leaderboard-wrap" class="table-wrap cb-table-wrap" hidden>
+                  <table class="data-table cb-table">
+                    <thead id="cb-leaderboard-head"></thead>
+                    <tbody id="cb-leaderboard-body"></tbody>
                   </table>
                 </div>
-                <p id="empty-records-history" class="empty-state">
-                  No 1v1 match history recorded yet.
+                <p id="cb-leaderboard-empty" class="empty-state">
+                  No player stats recorded in this category yet.
                 </p>
               </div>
             </div>
 
-            <div id="records-panel-team" hidden>
-              <div class="section-block">
-                <div class="section-head">
-                  <h2>Captain Stats</h2>
-                </div>
-                <div id="captain-stats-wrap" class="table-wrap" hidden>
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Captain</th>
-                        <th>Runs</th>
-                        <th>Avg</th>
-                        <th>Econ</th>
-                      </tr>
-                    </thead>
-                    <tbody id="captain-stats-body"></tbody>
-                  </table>
-                </div>
-                <p id="empty-captain-stats" class="empty-state">
-                  No Team Fight captain records yet.
-                </p>
+            <div id="cb-captain-section" class="section-block" hidden>
+              <div class="section-head">
+                <h2>Captain Stats</h2>
               </div>
-
-              <div class="section-block">
-                <div class="section-head">
-                  <h2>Team Match History</h2>
-                  <span id="team-history-count" class="pill pill-muted">0 matches</span>
-                </div>
-                <p class="tap-hint">Tap any match to view the Cricbuzz-style scorecard.</p>
-                <div id="team-history-table-wrap" class="table-wrap" hidden>
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Teams</th>
-                        <th>Scores</th>
-                        <th>Winner</th>
-                      </tr>
-                    </thead>
-                    <tbody id="team-records-history-body"></tbody>
-                  </table>
-                </div>
-                <p id="empty-team-records-history" class="empty-state">
-                  No Team Fight matches recorded yet.
-                </p>
+              <div id="cb-captain-wrap" class="table-wrap" hidden>
+                <table class="data-table cb-table">
+                  <thead>
+                    <tr>
+                      <th class="cb-col-player">Captain</th>
+                      <th>Runs</th>
+                      <th>Avg</th>
+                      <th>Econ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cb-captain-body"></tbody>
+                </table>
               </div>
             </div>
 
-            <div id="records-panel-tournament" hidden>
-              <div class="section-block">
-                <div class="section-head">
-                  <h2>Top Tournament Players</h2>
-                </div>
-                <div id="tournament-top-grid" class="top-players-grid"></div>
-                <p id="empty-tournament-top" class="empty-state">
-                  No completed tournament matches yet.
-                </p>
+            <div class="section-block">
+              <div class="section-head">
+                <h2>Match History</h2>
+                <span id="cb-history-count" class="pill pill-muted">0 matches</span>
               </div>
-
-              <div class="section-block">
-                <div class="section-head">
-                  <h2>Tournament Match History</h2>
-                  <span id="tournament-history-count" class="pill pill-muted">0 matches</span>
-                </div>
-                <p class="tap-hint">Tap any match to view the Cricbuzz-style scorecard.</p>
-                <div id="tournament-history-table-wrap" class="table-wrap" hidden>
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Match</th>
-                        <th>Scores</th>
-                        <th>Winner</th>
-                      </tr>
-                    </thead>
-                    <tbody id="tournament-records-history-body"></tbody>
-                  </table>
-                </div>
-                <p id="empty-tournament-records-history" class="empty-state">
-                  No tournament matches recorded yet.
-                </p>
-              </div>
-            </div>
-
-            <div id="records-panel-all" hidden>
               <div class="filter-pills" role="tablist" aria-label="Filter history">
-                <button class="filter-pill is-active" type="button" data-hfilter="all">All</button>
-                <button class="filter-pill" type="button" data-hfilter="1v1">1 vs 1</button>
-                <button class="filter-pill" type="button" data-hfilter="team">Team Fight</button>
-                <button class="filter-pill" type="button" data-hfilter="tournament">Tournament</button>
+                <button class="filter-pill cb-history-filter is-active" type="button" data-hfilter="all">All</button>
+                <button class="filter-pill cb-history-filter" type="button" data-hfilter="1v1">1 vs 1</button>
+                <button class="filter-pill cb-history-filter" type="button" data-hfilter="team">Team Fight</button>
+                <button class="filter-pill cb-history-filter" type="button" data-hfilter="tournament">Tournament</button>
               </div>
               <p class="tap-hint">Tap any completed match for over-by-over Cricbuzz scorecard.</p>
-              <div id="all-history-list" class="history-cards-list"></div>
-              <p id="empty-all-history" class="empty-state">
+              <div id="cb-history-list" class="history-cards-list"></div>
+              <p id="cb-history-empty" class="empty-state">
                 No completed matches in this category yet.
               </p>
             </div>
@@ -1239,16 +1172,16 @@
       <span id="chat-fab-badge" class="chat-fab-badge" hidden>0</span>
     </button>
 
-    <aside id="chat-panel" class="chat-panel" aria-label="Global Live Chat" hidden>
+    <aside id="chat-panel" class="chat-panel" aria-label="Chat" hidden>
       <header class="chat-header">
         <div class="chat-header-title">
           <span class="dot" aria-hidden="true"></span>
-          <strong>Global Live Chat</strong>
+          <strong>Chat</strong>
         </div>
-        <button id="chat-close-btn" class="btn-secondary btn-sm" type="button">Close</button>
+        <button id="chat-close-btn" class="btn-secondary btn-sm" type="button" aria-label="Close chat">Close</button>
       </header>
       <div id="chat-messages" class="chat-messages"></div>
-      <p id="chat-empty" class="chat-empty">No messages yet. Say hello to everyone online!</p>
+      <p id="chat-empty" class="chat-empty">No messages yet.</p>
       <p id="chat-error" class="chat-error" hidden></p>
       <form id="chat-form" class="chat-form" novalidate>
         <input
@@ -1256,7 +1189,7 @@
           type="text"
           maxlength="300"
           autocomplete="off"
-          placeholder="Message everyone..."
+          placeholder="Type message..."
           required
         />
         <button id="chat-send-btn" class="btn-primary btn-sm" type="submit">Send</button>
@@ -1269,9 +1202,10 @@
     <script src="/animations/wicketScene.js"></script>
     <script src="/animations/battingScene.js"></script>
     <script src="/animations/ballAnimationOverlay.js"></script>
-    <script src="/chat.js?v=20261227e"></script>
-    <script src="/teamFight.js?v=20261227e"></script>
-    <script src="/tournaments.js?v=20261227e"></script>
-    <script src="/app.js?v=20261227e"></script>
+    <script src="/chat.js?v=20261227g"></script>
+    <script src="/records.js?v=20261227i"></script>
+    <script src="/teamFight.js?v=20261227g"></script>
+    <script src="/tournaments.js?v=20261227g"></script>
+    <script src="/app.js?v=20261227g"></script>
   </body>
 </html>

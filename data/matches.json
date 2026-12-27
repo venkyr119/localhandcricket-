@@ -6586,5 +6586,267 @@
         }
       ]
     }
+  },
+  {
+    "matchNumber": 63,
+    "roomId": "575c29c6-b3a6-4c2a-8efb-b8e3943b0f37",
+    "matchType": "1v1",
+    "players": [
+      {
+        "id": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+        "name": "admin",
+        "runs": 8,
+        "ballsFaced": 3,
+        "out": true,
+        "ballsBowled": 4,
+        "runsConceded": 14,
+        "wickets": 1
+      },
+      {
+        "id": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+        "name": "Tester",
+        "runs": 14,
+        "ballsFaced": 4,
+        "out": true,
+        "ballsBowled": 3,
+        "runsConceded": 8,
+        "wickets": 1
+      }
+    ],
+    "winnerId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+    "winnerName": "Tester",
+    "winReason": "OUT! Tester wins by 6 runs!",
+    "completedAt": "2026-12-27T16:09:10.373Z",
+    "details": {
+      "ballLog": [
+        {
+          "innings": 1,
+          "ballNumber": 1,
+          "over": 0,
+          "ballInOver": 1,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 4,
+          "bowlerPick": 3,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 4
+        },
+        {
+          "innings": 1,
+          "ballNumber": 2,
+          "over": 0,
+          "ballInOver": 2,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 6,
+          "bowlerPick": 1,
+          "batterDefault": true,
+          "bowlerDefault": true,
+          "outcome": "RUNS",
+          "runs": 6
+        },
+        {
+          "innings": 1,
+          "ballNumber": 3,
+          "over": 0,
+          "ballInOver": 3,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 4,
+          "bowlerPick": 6,
+          "batterDefault": false,
+          "bowlerDefault": true,
+          "outcome": "RUNS",
+          "runs": 4
+        },
+        {
+          "innings": 1,
+          "ballNumber": 4,
+          "over": 0,
+          "ballInOver": 4,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 4,
+          "bowlerPick": 4,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "OUT",
+          "runs": 0
+        },
+        {
+          "innings": 2,
+          "ballNumber": 1,
+          "over": 0,
+          "ballInOver": 1,
+          "batterId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "batterName": "admin",
+          "bowlerId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "bowlerName": "Tester",
+          "batterPick": 5,
+          "bowlerPick": 4,
+          "batterDefault": true,
+          "bowlerDefault": true,
+          "outcome": "RUNS",
+          "runs": 5
+        },
+        {
+          "innings": 2,
+          "ballNumber": 2,
+          "over": 0,
+          "ballInOver": 2,
+          "batterId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "batterName": "admin",
+          "bowlerId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "bowlerName": "Tester",
+          "batterPick": 3,
+          "bowlerPick": 4,
+          "batterDefault": true,
+          "bowlerDefault": true,
+          "outcome": "RUNS",
+          "runs": 3
+        },
+        {
+          "innings": 2,
+          "ballNumber": 3,
+          "over": 0,
+          "ballInOver": 3,
+          "batterId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "batterName": "admin",
+          "bowlerId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "bowlerName": "Tester",
+          "batterPick": 1,
+          "bowlerPick": 1,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "OUT",
+          "runs": 0
+        }
+      ]
+    }
+  },
+  {
+    "matchNumber": 64,
+    "roomId": "c13c428d-0f3e-400e-a4dc-fc7b3750a06e",
+    "matchType": "1v1",
+    "players": [
+      {
+        "id": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+        "name": "admin",
+        "runs": 12,
+        "ballsFaced": 2,
+        "out": false,
+        "ballsBowled": 3,
+        "runsConceded": 6,
+        "wickets": 1
+      },
+      {
+        "id": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+        "name": "Tester",
+        "runs": 6,
+        "ballsFaced": 3,
+        "out": true,
+        "ballsBowled": 2,
+        "runsConceded": 12,
+        "wickets": 0
+      }
+    ],
+    "winnerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+    "winnerName": "admin",
+    "winReason": "admin chased down the target of 7 and wins!",
+    "completedAt": "2026-12-27T16:11:56.503Z",
+    "details": {
+      "ballLog": [
+        {
+          "innings": 1,
+          "ballNumber": 1,
+          "over": 0,
+          "ballInOver": 1,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 2,
+          "bowlerPick": 1,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 2
+        },
+        {
+          "innings": 1,
+          "ballNumber": 2,
+          "over": 0,
+          "ballInOver": 2,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 4,
+          "bowlerPick": 2,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 4
+        },
+        {
+          "innings": 1,
+          "ballNumber": 3,
+          "over": 0,
+          "ballInOver": 3,
+          "batterId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "batterName": "Tester",
+          "bowlerId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "bowlerName": "admin",
+          "batterPick": 5,
+          "bowlerPick": 5,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "OUT",
+          "runs": 0
+        },
+        {
+          "innings": 2,
+          "ballNumber": 1,
+          "over": 0,
+          "ballInOver": 1,
+          "batterId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "batterName": "admin",
+          "bowlerId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "bowlerName": "Tester",
+          "batterPick": 6,
+          "bowlerPick": 1,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 6
+        },
+        {
+          "innings": 2,
+          "ballNumber": 2,
+          "over": 0,
+          "ballInOver": 2,
+          "batterId": "8c5a44a2-ed6a-4cd7-aa48-249f79cf328d",
+          "batterName": "admin",
+          "bowlerId": "77c2b43f-ced8-4bf2-aa04-84ab58c7b950",
+          "bowlerName": "Tester",
+          "batterPick": 6,
+          "bowlerPick": 4,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 6
+        }
+      ]
+    }
   }
 ]

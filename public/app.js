@@ -37,10 +37,7 @@ const playersFilterButtons = Array.from(document.querySelectorAll(".players-filt
 const playersDirectoryList = document.getElementById("players-directory-list");
 const emptyPlayersDirectory = document.getElementById("empty-players-directory");
 
-// Merged History tab inside Records
-const historyFilterButtons = Array.from(document.querySelectorAll(".filter-pill:not(.players-filter-pill)"));
-const allHistoryList = document.getElementById("all-history-list");
-const emptyAllHistory = document.getElementById("empty-all-history");
+// Records handled by modular public/records.js (window.RecordsUI)
 
 // Profile tab (read-only details card + photo)
 const profileTabAccount = document.getElementById("profile-tab-account");
@@ -91,34 +88,7 @@ const activeCount = document.getElementById("active-count");
 const activeUsersList = document.getElementById("active-users-list");
 const emptyUsers = document.getElementById("empty-users");
 
-// Records
-const recordsTab1v1 = document.getElementById("records-tab-1v1");
-const recordsTabTeam = document.getElementById("records-tab-team");
-const recordsTabTournament = document.getElementById("records-tab-tournament");
-const recordsTabAll = document.getElementById("records-tab-all");
-const recordsPanel1v1 = document.getElementById("records-panel-1v1");
-const recordsPanelTeam = document.getElementById("records-panel-team");
-const recordsPanelTournament = document.getElementById("records-panel-tournament");
-const recordsPanelAll = document.getElementById("records-panel-all");
-const tournamentTopGrid = document.getElementById("tournament-top-grid");
-const emptyTournamentTop = document.getElementById("empty-tournament-top");
-const tournamentHistoryCount = document.getElementById("tournament-history-count");
-const tournamentHistoryTableWrap = document.getElementById("tournament-history-table-wrap");
-const tournamentRecordsHistoryBody = document.getElementById("tournament-records-history-body");
-const emptyTournamentRecordsHistory = document.getElementById("empty-tournament-records-history");
-const topPlayersGrid = document.getElementById("top-players-grid");
-const emptyTopPlayers = document.getElementById("empty-top-players");
-const historyCount = document.getElementById("history-count");
-const historyTableWrap = document.getElementById("history-table-wrap");
-const recordsHistoryBody = document.getElementById("records-history-body");
-const emptyRecordsHistory = document.getElementById("empty-records-history");
-const captainStatsWrap = document.getElementById("captain-stats-wrap");
-const captainStatsBody = document.getElementById("captain-stats-body");
-const emptyCaptainStats = document.getElementById("empty-captain-stats");
-const teamHistoryCount = document.getElementById("team-history-count");
-const teamHistoryTableWrap = document.getElementById("team-history-table-wrap");
-const teamRecordsHistoryBody = document.getElementById("team-records-history-body");
-const emptyTeamRecordsHistory = document.getElementById("empty-team-records-history");
+// Records explorer moved to public/records.js
 
 // My Stats
 const statTotalRuns = document.getElementById("stat-total-runs");
@@ -453,8 +423,7 @@ function setActivePage(page) {
   clearBanner(lobbyAlert);
 
   if (page === "records") {
-    if (currentRecordsMode === "all") refreshHistory();
-    else refreshRecords();
+    refreshRecords();
   } else if (page === "players") {
     refreshPlayersDirectory();
   } else if (page === "profile") {
@@ -577,8 +546,7 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   es.addEventListener("records", () => {
     if (currentRoomId || currentTeamRoomId) return;
     if (currentPage === "records") {
-      if (currentRecordsMode === "all") refreshHistory();
-      else refreshRecords();
+      refreshRecords();
     } else if (currentPage === "profile" && !profilePanelStats.hidden) {
       refreshMyStats();
     }
@@ -1166,28 +1134,6 @@ function renderLobby(data) {
   }
 }
 
-function setRecordsMode(mode) {
-  currentRecordsMode = mode;
-  const is1v1 = mode === "1v1";
-  const isTeam = mode === "team";
-  const isTournament = mode === "tournament";
-  const isAll = mode === "all";
-  recordsTab1v1.classList.toggle("is-active", is1v1);
-  recordsTab1v1.setAttribute("aria-selected", String(is1v1));
-  recordsTabTeam.classList.toggle("is-active", isTeam);
-  recordsTabTeam.setAttribute("aria-selected", String(isTeam));
-  recordsTabTournament.classList.toggle("is-active", isTournament);
-  recordsTabTournament.setAttribute("aria-selected", String(isTournament));
-  recordsTabAll.classList.toggle("is-active", isAll);
-  recordsTabAll.setAttribute("aria-selected", String(isAll));
-  recordsPanel1v1.hidden = !is1v1;
-  recordsPanelTeam.hidden = !isTeam;
-  recordsPanelTournament.hidden = !isTournament;
-  recordsPanelAll.hidden = !isAll;
-  if (isAll) refreshHistory();
-  else refreshRecords();
-}
-
 function renderPlayersDirectory() {
   const filtered = latestDirectoryPlayers.filter((p) =>
     currentPlayersFilter === "all" ? true : p.role === currentPlayersFilter
@@ -1276,69 +1222,6 @@ async function refreshPlayersDirectory() {
       return;
     }
     setBanner(lobbyAlert, err.message, "error");
-  }
-}
-
-async function refreshHistory() {
-  if (!currentUser || currentRoomId || currentTeamRoomId) return;
-  try {
-    const data = await apiRequest(`/api/history?type=${encodeURIComponent(currentHistoryFilter)}`);
-    renderHistory(data.matches || []);
-  } catch (err) {
-    if (err.status === 401) {
-      showAuth();
-      return;
-    }
-    setBanner(lobbyAlert, err.message, "error");
-  }
-}
-
-function renderHistory(matches) {
-  allHistoryList.textContent = "";
-  emptyAllHistory.hidden = matches.length > 0;
-
-  for (const m of matches) {
-    const type = m.matchType || "1v1";
-    const card = document.createElement("div");
-    card.className = "history-card";
-    card.addEventListener("click", () => openScorecard(m.matchNumber));
-
-    const top = document.createElement("div");
-    top.className = "history-card-top";
-    const tagWrap = document.createElement("span");
-    const tag = document.createElement("span");
-    tag.className = `match-tag${type === "team" ? " is-team" : type === "tournament" ? " is-tournament" : ""}`;
-    tag.textContent = type === "team" ? "TEAM FIGHT" : type === "tournament" ? "TOURNAMENT" : "1v1";
-    tagWrap.append(tag, document.createTextNode(`Match #${m.matchNumber}`));
-    const dateSpan = document.createElement("span");
-    const d = m.completedAt ? new Date(m.completedAt) : null;
-    dateSpan.textContent = d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString() : "";
-    top.append(tagWrap, dateSpan);
-
-    const title = document.createElement("div");
-    title.className = "history-card-title";
-    let scoreText = "";
-    if (m.details && Array.isArray(m.details.teams) && m.details.teams.length >= 2) {
-      const [tA, tB] = m.details.teams;
-      title.textContent = `${tA.name} vs ${tB.name}`;
-      scoreText = `${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets}`;
-    } else {
-      const [p1, p2] = m.players || [{ name: "Player A", runs: 0 }, { name: "Player B", runs: 0 }];
-      title.textContent = `${p1.name} vs ${p2.name}`;
-      scoreText = `${p1.runs} - ${p2.runs}`;
-    }
-
-    const bottom = document.createElement("div");
-    bottom.className = "history-card-bottom";
-    const sc = document.createElement("span");
-    sc.textContent = `Score: ${scoreText}`;
-    const winPill = document.createElement("span");
-    winPill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
-    winPill.textContent = m.winnerName ? `Winner: ${m.winnerName}` : "Tie";
-    bottom.append(sc, winPill);
-
-    card.append(top, title, bottom);
-    allHistoryList.appendChild(card);
   }
 }
 
@@ -1465,182 +1348,6 @@ function renderScorecard(match) {
     }
     li.append(overSpan, chip, text);
     scCommentaryList.appendChild(li);
-  }
-}
-
-function renderRecords(data) {
-  const topPlayers = Array.isArray(data.topPlayers) ? data.topPlayers : [];
-  const matches = Array.isArray(data.matches) ? data.matches : [];
-  const teamMatches = Array.isArray(data.teamMatches) ? data.teamMatches : [];
-  const captainStats = Array.isArray(data.captainStats) ? data.captainStats : [];
-
-  topPlayersGrid.hidden = topPlayers.length === 0;
-  emptyTopPlayers.hidden = topPlayers.length > 0;
-  topPlayersGrid.textContent = "";
-
-  topPlayers.forEach((p, idx) => {
-    const rank = idx + 1;
-    const card = document.createElement("div");
-    card.className = `rank-card rank-${rank}`;
-
-    const badge = document.createElement("div");
-    badge.className = "rank-badge";
-    badge.textContent = `#${rank}`;
-
-    const rankAvatar = document.createElement("div");
-    rankAvatar.className = "brand-mark sm rank-avatar";
-    renderAvatarElement(rankAvatar, { name: p.playerName, avatarUrl: p.avatarUrl });
-
-    const name = document.createElement("div");
-    name.className = "rank-name";
-    name.textContent = p.playerName;
-
-    const avg = document.createElement("div");
-    avg.className = "rank-avg";
-    avg.textContent = `${Number(p.avgRuns).toFixed(2)} avg`;
-
-    const meta = document.createElement("div");
-    meta.className = "rank-meta";
-    meta.textContent = `${p.totalRuns} runs · ${p.matchesPlayed} match${p.matchesPlayed === 1 ? "" : "es"} · ${p.wins} win${p.wins === 1 ? "" : "s"}`;
-
-    card.append(badge, rankAvatar, name, avg, meta);
-    topPlayersGrid.appendChild(card);
-  });
-
-  historyCount.textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}`;
-  historyTableWrap.hidden = matches.length === 0;
-  emptyRecordsHistory.hidden = matches.length > 0;
-  recordsHistoryBody.textContent = "";
-
-  for (const m of matches) {
-    const [p1, p2] = m.players || [{ name: "Player A", runs: 0 }, { name: "Player B", runs: 0 }];
-    const tr = document.createElement("tr");
-    tr.className = "clickable-row";
-    tr.addEventListener("click", () => openScorecard(m.matchNumber));
-
-    const tdNum = document.createElement("td");
-    tdNum.textContent = `#${m.matchNumber}`;
-
-    const tdMatch = document.createElement("td");
-    tdMatch.textContent = `${p1.name} vs ${p2.name}`;
-
-    const tdScores = document.createElement("td");
-    tdScores.textContent = `${p1.runs} - ${p2.runs}`;
-
-    const tdWinner = document.createElement("td");
-    const pill = document.createElement("span");
-    pill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
-    pill.textContent = m.winnerName ? m.winnerName : "Tie";
-    tdWinner.appendChild(pill);
-
-    tr.append(tdNum, tdMatch, tdScores, tdWinner);
-    recordsHistoryBody.appendChild(tr);
-  }
-
-  // Captain Stats leaderboard
-  captainStatsWrap.hidden = captainStats.length === 0;
-  emptyCaptainStats.hidden = captainStats.length > 0;
-  captainStatsBody.textContent = "";
-  for (const c of captainStats) {
-    const tr = document.createElement("tr");
-    const tdName = document.createElement("td");
-    tdName.textContent = c.playerName;
-    const tdRuns = document.createElement("td");
-    tdRuns.textContent = String(c.totalRuns);
-    const tdAvg = document.createElement("td");
-    tdAvg.textContent = Number(c.avgRuns).toFixed(2);
-    const tdEcon = document.createElement("td");
-    tdEcon.textContent = c.ballsBowled > 0 ? Number(c.economy).toFixed(2) : "-";
-    tr.append(tdName, tdRuns, tdAvg, tdEcon);
-    captainStatsBody.appendChild(tr);
-  }
-
-  // Separate Team Match History
-  teamHistoryCount.textContent = `${teamMatches.length} match${teamMatches.length === 1 ? "" : "es"}`;
-  teamHistoryTableWrap.hidden = teamMatches.length === 0;
-  emptyTeamRecordsHistory.hidden = teamMatches.length > 0;
-  teamRecordsHistoryBody.textContent = "";
-
-  for (const m of teamMatches) {
-    const teams = (m.details && Array.isArray(m.details.teams)) ? m.details.teams : [];
-    const [tA, tB] = teams.length >= 2 ? teams : [{ name: "Team A", score: 0, wickets: 0 }, { name: "Team B", score: 0, wickets: 0 }];
-    const tr = document.createElement("tr");
-    tr.className = "clickable-row";
-    tr.addEventListener("click", () => openScorecard(m.matchNumber));
-
-    const tdNum = document.createElement("td");
-    tdNum.textContent = `#${m.matchNumber}`;
-    const tdTeams = document.createElement("td");
-    tdTeams.textContent = `${tA.name} vs ${tB.name}`;
-    const tdScores = document.createElement("td");
-    tdScores.textContent = `${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets}`;
-    const tdWinner = document.createElement("td");
-    const pill = document.createElement("span");
-    pill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
-    pill.textContent = m.winnerName ? m.winnerName : "Tie";
-    tdWinner.appendChild(pill);
-
-    tr.append(tdNum, tdTeams, tdScores, tdWinner);
-    teamRecordsHistoryBody.appendChild(tr);
-  }
-  const tournamentMatches = Array.isArray(data.tournamentMatches) ? data.tournamentMatches : [];
-  const tournamentTopPlayers = Array.isArray(data.tournamentTopPlayers) ? data.tournamentTopPlayers : [];
-
-  tournamentTopGrid.hidden = tournamentTopPlayers.length === 0;
-  emptyTournamentTop.hidden = tournamentTopPlayers.length > 0;
-  tournamentTopGrid.textContent = "";
-  tournamentTopPlayers.forEach((p, idx) => {
-    const rank = idx + 1;
-    const card = document.createElement("div");
-    card.className = `rank-card rank-${rank}`;
-    const badge = document.createElement("div");
-    badge.className = "rank-badge";
-    badge.textContent = `#${rank}`;
-    const rankAvatar = document.createElement("div");
-    rankAvatar.className = "brand-mark sm rank-avatar";
-    renderAvatarElement(rankAvatar, { name: p.playerName, avatarUrl: p.avatarUrl });
-    const name = document.createElement("div");
-    name.className = "rank-name";
-    name.textContent = p.playerName;
-    const avg = document.createElement("div");
-    avg.className = "rank-avg";
-    avg.textContent = `${Number(p.avgRuns).toFixed(2)} avg`;
-    const meta = document.createElement("div");
-    meta.className = "rank-meta";
-    meta.textContent = `${p.totalRuns} runs · ${p.matchesPlayed} match${p.matchesPlayed === 1 ? "" : "es"}`;
-    card.append(badge, rankAvatar, name, avg, meta);
-    tournamentTopGrid.appendChild(card);
-  });
-
-  tournamentHistoryCount.textContent = `${tournamentMatches.length} match${tournamentMatches.length === 1 ? "" : "es"}`;
-  tournamentHistoryTableWrap.hidden = tournamentMatches.length === 0;
-  emptyTournamentRecordsHistory.hidden = tournamentMatches.length > 0;
-  tournamentRecordsHistoryBody.textContent = "";
-
-  for (const m of tournamentMatches) {
-    const tr = document.createElement("tr");
-    tr.className = "clickable-row";
-    tr.addEventListener("click", () => openScorecard(m.matchNumber));
-    const tdNum = document.createElement("td");
-    tdNum.textContent = `#${m.matchNumber}`;
-    const tdMatch = document.createElement("td");
-    const tdScores = document.createElement("td");
-    if (m.details && Array.isArray(m.details.teams) && m.details.teams.length >= 2) {
-      const [tA, tB] = m.details.teams;
-      tdMatch.textContent = `${tA.name} vs ${tB.name}`;
-      tdScores.textContent = `${tA.score}/${tA.wickets} - ${tB.score}/${tB.wickets}`;
-    } else {
-      const [p1, p2] = m.players || [{ name: "A", runs: 0 }, { name: "B", runs: 0 }];
-      tdMatch.textContent = `${p1.name} vs ${p2.name}`;
-      tdScores.textContent = `${p1.runs} - ${p2.runs}`;
-    }
-    const tdWinner = document.createElement("td");
-    const pill = document.createElement("span");
-    pill.className = `result-pill ${m.winnerName ? "is-won" : "is-tie"}`;
-    pill.textContent = m.winnerName || "Tie";
-    tdWinner.appendChild(pill);
-    tr.append(tdNum, tdMatch, tdScores, tdWinner);
-    tournamentRecordsHistoryBody.appendChild(tr);
   }
 }
 
@@ -2224,15 +1931,8 @@ async function refreshLobby() {
 
 async function refreshRecords() {
   if (!currentUser || currentRoomId) return;
-  try {
-    const data = await apiRequest("/api/records");
-    renderRecords(data);
-  } catch (err) {
-    if (err.status === 401) {
-      showAuth();
-      return;
-    }
-    setBanner(lobbyAlert, err.message, "error");
+  if (window.RecordsUI) {
+    await window.RecordsUI.refresh();
   }
 }
 
@@ -2277,8 +1977,7 @@ async function runPollTick() {
     } else if (currentTeamRoomId && window.TeamFightUI) {
       await window.TeamFightUI.refreshTeamRoom();
     } else if (currentPage === "records") {
-      if (currentRecordsMode === "all") await refreshHistory();
-      else await refreshRecords();
+      await refreshRecords();
     } else if (currentPage === "players") {
       await refreshPlayersDirectory();
     } else if (currentPage === "profile" && !profilePanelStats.hidden) {
@@ -2305,10 +2004,7 @@ document.addEventListener("visibilitychange", () => {
     }
   } else {
     refreshLobby();
-    if (currentPage === "records") {
-      if (currentRecordsMode === "all") refreshHistory();
-      else refreshRecords();
-    }
+    if (currentPage === "records") refreshRecords();
     if (currentPage === "players") refreshPlayersDirectory();
     if (currentPage === "profile" && !profilePanelStats.hidden) refreshMyStats();
     if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
@@ -2322,19 +2018,8 @@ navButtons.forEach((btn) => {
 });
 headerProfileBtn.addEventListener("click", () => setActivePage("profile"));
 goChallengeBtn.addEventListener("click", () => setActivePage("challenge"));
-recordsTab1v1.addEventListener("click", () => setRecordsMode("1v1"));
-recordsTabTeam.addEventListener("click", () => setRecordsMode("team"));
-recordsTabTournament.addEventListener("click", () => setRecordsMode("tournament"));
-recordsTabAll.addEventListener("click", () => setRecordsMode("all"));
 profileTabAccount.addEventListener("click", () => setProfileSubTab("account"));
 profileTabStats.addEventListener("click", () => setProfileSubTab("stats"));
-historyFilterButtons.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    currentHistoryFilter = btn.dataset.hfilter || "all";
-    historyFilterButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
-    refreshHistory();
-  });
-});
 playersFilterButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     currentPlayersFilter = btn.dataset.rfilter || "all";
@@ -2660,6 +2345,15 @@ if (window.GlobalChatUI) {
     apiRequest,
     getCurrentUser: () => currentUser,
     renderAvatarElement,
+  });
+}
+
+if (window.RecordsUI) {
+  window.RecordsUI.init({
+    apiRequest,
+    renderAvatarElement,
+    openScorecard,
+    showLobbyError: (msg) => setBanner(lobbyAlert, msg, "error"),
   });
 }
 
