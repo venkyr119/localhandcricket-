@@ -931,6 +931,7 @@ function sanitizeTeamRoom(room, userId, now, timing, avatarMap = null) {
 
   return {
     id: room.id,
+    version: Number(room.version) || 0,
     kind: "team",
     creatorId: room.creatorId,
     creatorName: room.creatorName,
@@ -955,6 +956,7 @@ function summarizeTeamRoomForLobby(room) {
   const g = room.game;
   return {
     id: room.id,
+    version: Number(room.version) || 0,
     kind: "team",
     creatorId: room.creatorId,
     creatorName: room.creatorName,
