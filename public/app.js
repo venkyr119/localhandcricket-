@@ -191,9 +191,8 @@ const finishHistory = document.getElementById("finish-history");
 const rematchBtn = document.getElementById("rematch-btn");
 
 const BASE_TITLE = document.title;
-const FALLBACK_LOBBY_POLL_MS = 3000;
-const FALLBACK_ROOM_POLL_MS = 1200;
-const SSE_STALE_MS = 9000;
+const FALLBACK_LOBBY_POLL_MS = 5000;
+const FALLBACK_ROOM_POLL_MS = 2500;
 const TIMER_TICK_MS = 100;
 
 const API_BASE_URL = (
@@ -207,8 +206,6 @@ let currentPage = "home"; // home | challenge | records | mystats
 let currentRoomId = null;
 let currentTeamRoomId = null;
 let currentRoom = null;
-let currentRoomVersion = -1;
-let lastSseEventAt = 0;
 let isSpectating = false;
 let serverClockOffset = 0;
 let pollTimer = null;
@@ -219,7 +216,6 @@ let lastLobbySignature = "";
 let lastRoomUiSignature = "";
 let outgoingChallengesById = new Map();
 let actionInFlight = false;
-let pickInFlight = false;
 
 function setBanner(el, message, type = "error") {
   el.textContent = message;
@@ -466,18 +462,6 @@ function startPolling(intervalMs) {
 function startCountdown() {
   stopCountdown();
   countdownTimer = setInterval(() => {
-    // Watchdog: detect silently stalled mobile SSE streams and auto-reconnect + resync immediately
-    if (
-      currentUser &&
-      (currentRoomId || currentTeamRoomId) &&
-      lastSseEventAt > 0 &&
-      Date.now() - lastSseEventAt > SSE_STALE_MS
-    ) {
-      lastSseEventAt = Date.now();
-      connectEventStream(currentRoomId, currentTeamRoomId);
-      if (currentRoomId) refreshRoom();
-      else if (currentTeamRoomId && window.TeamFightUI) window.TeamFightUI.refreshTeamRoom();
-    }
     if (currentTeamRoomId && window.TeamFightUI) {
       window.TeamFightUI.updateTeamTimer();
     } else {
@@ -524,37 +508,18 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   const url = `${API_BASE_URL}/api/events${query}`;
   const es = new EventSource(url, { withCredentials: Boolean(API_BASE_URL) });
   eventSource = es;
-  lastSseEventAt = Date.now();
-  let isReconnect = false;
-
-  const markAlive = () => {
-    lastSseEventAt = Date.now();
-  };
 
   es.addEventListener("open", () => {
-    markAlive();
     stopPolling();
-    // Always resync state immediately after an SSE reconnect so no frames are missed
-    if (isReconnect) {
-      if (currentRoomId) refreshRoom();
-      else if (currentTeamRoomId && window.TeamFightUI) window.TeamFightUI.refreshTeamRoom();
-      else refreshLobby();
-    }
-    isReconnect = true;
   });
 
-  es.addEventListener("connected", markAlive);
-  es.addEventListener("ping", markAlive);
-
   es.addEventListener("lobby", () => {
-    markAlive();
     if (!currentRoomId && !currentTeamRoomId) {
       refreshLobby();
     }
   });
 
   es.addEventListener("room", (event) => {
-    markAlive();
     if (!currentRoomId) return;
     try {
       const payload = JSON.parse(event.data);
@@ -567,7 +532,6 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   });
 
   es.addEventListener("team_room", (event) => {
-    markAlive();
     if (!currentTeamRoomId || !window.TeamFightUI) return;
     try {
       const payload = JSON.parse(event.data);
@@ -580,7 +544,6 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   });
 
   es.addEventListener("records", () => {
-    markAlive();
     if (currentRoomId || currentTeamRoomId) return;
     if (currentPage === "records") {
       refreshRecords();
@@ -590,7 +553,6 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   });
 
   es.addEventListener("chat", (event) => {
-    markAlive();
     if (!window.GlobalChatUI) return;
     try {
       const payload = JSON.parse(event.data);
@@ -603,7 +565,6 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   });
 
   es.addEventListener("settings", (event) => {
-    markAlive();
     try {
       const payload = JSON.parse(event.data);
       if (payload && Number.isFinite(Number(payload.selectionTimerSec))) {
@@ -616,7 +577,6 @@ function connectEventStream(roomId = null, teamRoomId = null) {
   });
 
   es.addEventListener("error", () => {
-    isReconnect = true;
     if (!pollTimer && currentUser) {
       startPolling(currentRoomId || currentTeamRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
     }
@@ -677,8 +637,6 @@ function showHub(user, page = currentPage || "home") {
 
 function showRoom(room) {
   currentRoomId = room.id;
-  currentRoomVersion = -1;
-  lastAckedSoloRoundKey = "";
   currentTeamRoomId = null;
   isSpectating = Boolean(room.isSpectator);
   lastLobbySignature = "";
@@ -1473,11 +1431,8 @@ function renderMyStats(data) {
 }
 
 async function sendGameAction(action, payload = null) {
-  if (!currentRoomId || isSpectating) return;
-  const isPick = action === "pick";
-  if (isPick ? pickInFlight : actionInFlight) return;
-  if (isPick) pickInFlight = true;
-  else actionInFlight = true;
+  if (!currentRoomId || isSpectating || actionInFlight) return;
+  actionInFlight = true;
   clearBanner(roomAlert);
   try {
     const res = await apiRequest(
@@ -1498,8 +1453,7 @@ async function sendGameAction(action, payload = null) {
       refreshRoom();
     }
   } finally {
-    if (isPick) pickInFlight = false;
-    else actionInFlight = false;
+    actionInFlight = false;
   }
 }
 
@@ -1603,23 +1557,6 @@ function updateTimerVisual() {
 }
 
 function renderRoom(room) {
-  if (!room) return;
-  // Drop stale out-of-order HTTP/SSE snapshots so UI never rolls backwards
-  const incomingVersion = Number(room.version);
-  if (
-    currentRoom &&
-    currentRoom.id === room.id &&
-    room.status === currentRoom.status &&
-    Number.isFinite(incomingVersion) &&
-    currentRoomVersion >= 0 &&
-    incomingVersion < currentRoomVersion
-  ) {
-    return;
-  }
-  if (Number.isFinite(incomingVersion)) {
-    currentRoomVersion = incomingVersion;
-  }
-
   currentRoom = room;
   isSpectating = Boolean(room.isSpectator);
   if (typeof room.serverNow === "number") {
@@ -2052,20 +1989,6 @@ async function runPollTick() {
     isPolling = false;
   }
 }
-
-window.addEventListener("online", () => {
-  if (!currentUser) return;
-  if (currentRoomId) {
-    connectEventStream(currentRoomId, null);
-    refreshRoom();
-  } else if (currentTeamRoomId && window.TeamFightUI) {
-    connectEventStream(null, currentTeamRoomId);
-    window.TeamFightUI.refreshTeamRoom();
-  } else {
-    connectEventStream(null, null);
-    refreshLobby();
-  }
-});
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !currentUser) return;

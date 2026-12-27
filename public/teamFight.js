@@ -123,7 +123,6 @@
 
   let host = null;
   let currentTeamRoom = null;
-  let currentTeamRoomVersion = -1;
   let latestActiveUsers = [];
   let actionInFlight = false;
   let lastTeamSignature = "";
@@ -387,21 +386,6 @@
   }
 
   function renderTeamRoom(room) {
-    if (!room) return;
-    const incomingVersion = Number(room.version);
-    if (
-      currentTeamRoom &&
-      currentTeamRoom.id === room.id &&
-      room.status === currentTeamRoom.status &&
-      Number.isFinite(incomingVersion) &&
-      currentTeamRoomVersion >= 0 &&
-      incomingVersion < currentTeamRoomVersion
-    ) {
-      return;
-    }
-    if (Number.isFinite(incomingVersion)) {
-      currentTeamRoomVersion = incomingVersion;
-    }
     currentTeamRoom = room;
     host.syncClock(room.serverNow);
     const currentUser = host.getCurrentUser();
@@ -893,8 +877,6 @@
 
   function show(room) {
     currentTeamRoom = room;
-    currentTeamRoomVersion = -1;
-    lastAckedTeamRoundKey = "";
     lastTeamSignature = "";
     host.clearBanner(teamAlert);
     teamRoomView.hidden = false;

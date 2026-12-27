@@ -82,14 +82,7 @@ const PICK_WINDOW_MS = Math.min(
   Math.max(1000, Number(process.env.PICK_WINDOW_MS) || (ROUND_DURATION_MS - FIXED_WARNING_MS))
 );
 const REVEAL_EARLY_MS = Math.max(500, Number(process.env.REVEAL_EARLY_MS) || FIXED_WARNING_MS); // Fixed 3s ball-result display
-const SYNC_START_BUFFER_MS = Math.max(
-  0,
-  process.env.SYNC_START_BUFFER_MS !== undefined
-    ? Number(process.env.SYNC_START_BUFFER_MS)
-    : ENV_ROUND_DURATION_SET
-    ? 0
-    : 500
-);
+const SYNC_START_BUFFER_MS = Math.max(0, Number(process.env.SYNC_START_BUFFER_MS) || 0);
 const MAX_CONSECUTIVE_DEFAULTS = 3; // 3 default picks in a row forfeits the match
 const MAX_BALL_HISTORY = 30;
 
@@ -120,8 +113,8 @@ function getGameTiming() {
 // In-memory store tuning for 100+ users & 50+ concurrent live battle rooms
 const FLUSH_DEBOUNCE_MS = 300;
 const PRUNE_INTERVAL_MS = 30 * 1000;
-const GAME_TICK_MS = 150; // Crisp 150ms tick for synchronized live transitions
-const SSE_HEARTBEAT_MS = 5 * 1000; // 5s active ping event for mobile SSE watchdog
+const GAME_TICK_MS = 500;
+const SSE_HEARTBEAT_MS = 10 * 1000;
 const MAX_CLOSED_ROOMS = 50;
 const CLOSED_ROOM_TTL_MS = 60 * 60 * 1000; // 1 hour
 const RESOLVED_CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -137,7 +130,7 @@ let cachedAvatarMap = null;
 let cachedUsersById = null;
 let recordsBroadcastTimer = null;
 let lobbyBroadcastTimer = null;
-const LOBBY_BROADCAST_DEBOUNCE_MS = 1000;
+const LOBBY_BROADCAST_DEBOUNCE_MS = 50;
 const RECORDS_ASYNC_REFRESH_MS = 400;
 
 // In-memory global live chat ring buffer
@@ -473,7 +466,6 @@ function getUsersAvatarMap() {
 
 function broadcastTeamRoomUpdate(room, now = Date.now()) {
   if (!room || sseClients.size === 0) return;
-  bumpRoomVersion(room);
   const avatarMap = getUsersAvatarMap();
   const timing = getGameTiming();
   for (const client of sseClients.values()) {
@@ -493,34 +485,13 @@ function writeSseEvent(client, eventName, payload) {
   }
 }
 
-function bumpRoomVersion(room) {
-  if (!room) return 0;
-  room.version = (Number(room.version) || 0) + 1;
-  return room.version;
-}
-
-function scheduleLobbyBroadcast(immediate = false) {
-  if (sseClients.size === 0) return;
-  if (immediate) {
-    if (lobbyBroadcastTimer) {
-      clearTimeout(lobbyBroadcastTimer);
-      lobbyBroadcastTimer = null;
-    }
-    const ts = Date.now();
-    for (const client of sseClients.values()) {
-      if (!client.roomId && !client.teamRoomId) {
-        writeSseEvent(client, "lobby", { ts });
-      }
-    }
-    return;
-  }
-  if (lobbyBroadcastTimer) return;
+function scheduleLobbyBroadcast() {
+  if (sseClients.size === 0 || lobbyBroadcastTimer) return;
   lobbyBroadcastTimer = setTimeout(() => {
     lobbyBroadcastTimer = null;
-    const ts = Date.now();
     for (const client of sseClients.values()) {
       if (!client.roomId && !client.teamRoomId) {
-        writeSseEvent(client, "lobby", { ts });
+        writeSseEvent(client, "lobby", { ts: Date.now() });
       }
     }
   }, LOBBY_BROADCAST_DEBOUNCE_MS);
@@ -529,7 +500,6 @@ function scheduleLobbyBroadcast(immediate = false) {
 
 function broadcastRoomUpdate(room, now = Date.now()) {
   if (!room || sseClients.size === 0) return;
-  bumpRoomVersion(room);
   for (const client of sseClients.values()) {
     if (client.roomId === room.id) {
       writeSseEvent(client, "room", { room: sanitizeRoomForUser(room, client.userId, now) });
@@ -1426,7 +1396,6 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
 
   return {
     id: room.id,
-    version: Number(room.version) || 0,
     players: playersWithAvatars,
     status: room.status,
     isSpectator: !isParticipant,
@@ -1969,15 +1938,7 @@ async function handleApiRequest(req, res, pathname) {
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
-    if (res.socket && typeof res.socket.setNoDelay === "function") {
-      res.socket.setNoDelay(true);
-    }
     if (typeof res.flushHeaders === "function") res.flushHeaders();
-    try {
-      res.write("retry: 1000\n\n");
-    } catch {
-      return;
-    }
 
     const clientId = nextSseClientId++;
     const client = {
@@ -2030,7 +1991,7 @@ async function handleApiRequest(req, res, pathname) {
   if (req.method === "GET" && pathname === "/api/lobby") {
     const now = Date.now();
     const users = readUsers();
-    const usersById = getUsersByIdMap();
+    const usersById = new Map(users.map((u) => [u.id, u]));
     const rooms = readRooms();
     const challenges = readChallenges();
 
@@ -2050,7 +2011,6 @@ async function handleApiRequest(req, res, pathname) {
       if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, timing)) {
         teamRoomsChanged = true;
         if (tr.status === "finished") recordFinishedTeamMatch(tr);
-        broadcastTeamRoomUpdate(tr, now);
       }
       if (tr.status === "open" || tr.status === "playing") {
         for (const p of tf.getAllRoomPlayers(tr)) {
@@ -2059,7 +2019,7 @@ async function handleApiRequest(req, res, pathname) {
       }
     }
     if (teamRoomsChanged) {
-      saveTeamRooms(teamRooms, false);
+      saveTeamRooms(teamRooms);
     }
 
     const activeUsers = users
@@ -2086,11 +2046,10 @@ async function handleApiRequest(req, res, pathname) {
     for (const room of rooms) {
       if (room.status === "active" && advanceGameState(room, now)) {
         roomsChanged = true;
-        broadcastRoomUpdate(room, now);
       }
     }
     if (roomsChanged) {
-      saveRooms(rooms, false);
+      saveRooms(rooms);
     }
     const activeRoom = rawActiveRoom ? sanitizeRoomForUser(rawActiveRoom, currentUser.id, now) : null;
 
@@ -2947,8 +2906,7 @@ async function handleApiRequest(req, res, pathname) {
     };
 
     rooms.push(room);
-    saveRooms(rooms, false);
-    scheduleLobbyBroadcast(true);
+    saveRooms(rooms);
 
     challenge.status = "accepted";
     challenge.roomId = room.id;
@@ -2968,7 +2926,6 @@ async function handleApiRequest(req, res, pathname) {
       }
     }
     saveChallenges(challenges);
-    scheduleLobbyBroadcast(true);
 
     return sendJson(res, 200, {
       challenge: enrichChallenge(challenge, usersById),
@@ -2988,11 +2945,9 @@ async function handleApiRequest(req, res, pathname) {
     const now = Date.now();
     if (!room.game) {
       room.game = createInitialGame(room.players);
-      saveRooms(rooms, false);
-      broadcastRoomUpdate(room, now);
+      saveRooms(rooms);
     } else if (advanceGameState(room, now)) {
-      saveRooms(rooms, false);
-      broadcastRoomUpdate(room, now);
+      saveRooms(rooms);
     }
     return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
   }
@@ -3124,10 +3079,8 @@ async function handleApiRequest(req, res, pathname) {
         return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
       }
       if (!Array.isArray(game.ballReadyIds)) game.ballReadyIds = [];
-      let changed = false;
       if (!game.ballReadyIds.includes(currentUser.id)) {
         game.ballReadyIds.push(currentUser.id);
-        changed = true;
       }
       const bothReady = room.players.every((p) => game.ballReadyIds.includes(p.id));
       if (bothReady && game.selectionSyncAt && now < game.selectionSyncAt) {
@@ -3139,9 +3092,8 @@ async function handleApiRequest(req, res, pathname) {
         game.roundEndsAt = now + timing.roundDurationMs;
         saveRooms(rooms, false);
         broadcastRoomUpdate(room, now);
-      } else if (changed) {
+      } else {
         saveRooms(rooms, false);
-        bumpRoomVersion(room);
       }
       return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
     }
@@ -3351,8 +3303,7 @@ async function handleApiRequest(req, res, pathname) {
     const timing = getGameTiming();
     if (tf.advanceTeamGameState(room, now, timing)) {
       if (room.status === "finished") recordFinishedTeamMatch(room);
-      saveTeamRooms(teamRooms, room.status === "finished");
-      broadcastTeamRoomUpdate(room, now);
+      saveTeamRooms(teamRooms);
     }
     return sendJson(res, 200, {
       room: tf.sanitizeTeamRoom(room, currentUser.id, now, timing, getUsersAvatarMap()),
@@ -3682,11 +3633,10 @@ function runGameTick() {
 
 function sendSseHeartbeat() {
   const now = Date.now();
-  const payload = `event: ping\ndata: {"ts":${now}}\n\n`;
   for (const client of sseClients.values()) {
     activePresence.set(client.userId, now);
     try {
-      client.res.write(payload);
+      client.res.write(": keep-alive\n\n");
     } catch {
       sseClients.delete(client.id);
     }

@@ -6848,5 +6848,88 @@
         }
       ]
     }
+  },
+  {
+    "matchNumber": 65,
+    "roomId": "3c7186db-e675-4c57-bbf2-b03f22992dbd",
+    "matchType": "1v1",
+    "players": [
+      {
+        "id": "a19a9193-91b2-4262-a0c3-63c1579ca298",
+        "name": "Alice",
+        "runs": 6,
+        "ballsFaced": 1,
+        "out": false,
+        "ballsBowled": 2,
+        "runsConceded": 4,
+        "wickets": 1
+      },
+      {
+        "id": "5b41de2d-c083-41a1-8768-022d314037a7",
+        "name": "Bob",
+        "runs": 4,
+        "ballsFaced": 2,
+        "out": true,
+        "ballsBowled": 1,
+        "runsConceded": 6,
+        "wickets": 0
+      }
+    ],
+    "winnerId": "a19a9193-91b2-4262-a0c3-63c1579ca298",
+    "winnerName": "Alice",
+    "winReason": "Alice chased down the target of 5 and wins!",
+    "completedAt": "2026-12-27T17:39:58.105Z",
+    "details": {
+      "ballLog": [
+        {
+          "innings": 1,
+          "ballNumber": 1,
+          "over": 0,
+          "ballInOver": 1,
+          "batterId": "5b41de2d-c083-41a1-8768-022d314037a7",
+          "batterName": "Bob",
+          "bowlerId": "a19a9193-91b2-4262-a0c3-63c1579ca298",
+          "bowlerName": "Alice",
+          "batterPick": 4,
+          "bowlerPick": 2,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 4
+        },
+        {
+          "innings": 1,
+          "ballNumber": 2,
+          "over": 0,
+          "ballInOver": 2,
+          "batterId": "5b41de2d-c083-41a1-8768-022d314037a7",
+          "batterName": "Bob",
+          "bowlerId": "a19a9193-91b2-4262-a0c3-63c1579ca298",
+          "bowlerName": "Alice",
+          "batterPick": 3,
+          "bowlerPick": 3,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "OUT",
+          "runs": 0
+        },
+        {
+          "innings": 2,
+          "ballNumber": 1,
+          "over": 0,
+          "ballInOver": 1,
+          "batterId": "a19a9193-91b2-4262-a0c3-63c1579ca298",
+          "batterName": "Alice",
+          "bowlerId": "5b41de2d-c083-41a1-8768-022d314037a7",
+          "bowlerName": "Bob",
+          "batterPick": 6,
+          "bowlerPick": 1,
+          "batterDefault": false,
+          "bowlerDefault": false,
+          "outcome": "RUNS",
+          "runs": 6
+        }
+      ]
+    }
   }
 ]
