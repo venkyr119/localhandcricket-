@@ -3039,7 +3039,7 @@ button {
   inset: 0;
   background-image: url("/assets/tournament-poster-bg.png");
   background-size: cover;
-  background-position: 86% 48%;
+  background-position: 86% 32%;
   background-repeat: no-repeat;
   transform: scale(1.005);
   transition: transform 450ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -3246,23 +3246,48 @@ button {
   color: #d1fae5;
 }
 
+.htp-fixtures {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin-top: 2px;
+}
+
 .htp-fixture {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 7px 10px 8px;
+  border-radius: 11px;
+  background: rgba(6, 14, 27, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.htp-fixture.is-live {
+  background: rgba(6, 38, 30, 0.8);
+  border-color: rgba(52, 211, 153, 0.42);
+}
+
+.htp-fixture-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.htp-fixture-meta-left {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
-  margin-top: 2px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: rgba(7, 15, 29, 0.66);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  min-width: 0;
 }
 
 .htp-fixture-tag {
   flex-shrink: 0;
-  padding: 2px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: rgba(251, 191, 36, 0.22);
   color: #fcd34d;
@@ -3273,18 +3298,83 @@ button {
 }
 
 .htp-fixture.is-live .htp-fixture-tag {
-  background: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.32);
   color: #6ee7b7;
 }
 
-.htp-fixture-text {
-  min-width: 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #f1f5f9;
+.htp-fixture-label {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(226, 232, 240, 0.82);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.htp-fixture-time {
+  flex-shrink: 0;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.htp-fixture-time.is-live {
+  color: #6ee7b7;
+}
+
+.htp-fixture-matchup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.htp-team {
+  font-size: 0.84rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.htp-team-a {
+  text-align: left;
+}
+
+.htp-team-b {
+  text-align: right;
+}
+
+.htp-vs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 0.58rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+}
+
+.htp-fixture.is-live .htp-vs {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+
+.htp-fixtures-more {
+  text-align: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: rgba(253, 230, 138, 0.88);
+  padding-top: 1px;
 }
 
 .htp-cta {

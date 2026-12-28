@@ -245,7 +245,9 @@
     const liveMatches = matches.filter((m) => m && m.status === "live");
     const scheduledMatches = matches.filter((m) => m && m.status === "scheduled");
     const completedMatches = matches.filter((m) => m && m.status === "completed");
-    const nextMatch = liveMatches[0] || scheduledMatches[0] || null;
+    const upcomingMatches = [...liveMatches, ...scheduledMatches];
+    const shownMatches = upcomingMatches.slice(0, 2);
+    const hiddenMatchCount = Math.max(0, upcomingMatches.length - shownMatches.length);
 
     const signature = JSON.stringify({
       activeCount,
@@ -256,12 +258,14 @@
       live: liveMatches.length,
       scheduled: scheduledMatches.length,
       completed: completedMatches.length,
-      nextId: nextMatch ? nextMatch.id : null,
-      nextStatus: nextMatch ? nextMatch.status : null,
-      nextTime: nextMatch ? nextMatch.scheduledFor || "" : "",
-      nextA: nextMatch && nextMatch.sideA ? nextMatch.sideA.name : "",
-      nextB: nextMatch && nextMatch.sideB ? nextMatch.sideB.name : "",
-      nextLabel: nextMatch ? nextMatch.label || "" : "",
+      shown: shownMatches.map((m) => ({
+        id: m.id,
+        status: m.status,
+        label: m.label || "",
+        time: m.scheduledFor || "",
+        a: m.sideA && m.sideA.name ? m.sideA.name : "TBD",
+        b: m.sideB && m.sideB.name ? m.sideB.name : "TBD",
+      })),
     });
     if (signature === lastPosterSignature && homeTournamentPosterSlot.childElementCount > 0) {
       homeTournamentPosterSlot.hidden = false;
@@ -310,7 +314,7 @@
     }
     top.append(statusBadge, topRight);
 
-    // Hero title + stats + next fixture preview
+    // Hero title + stats (kept in left 62% so trophy stays unobstructed)
     const hero = makeEl("span", "htp-hero");
     if (featured.organiserName) {
       hero.appendChild(makeEl("span", "htp-eyebrow", `Organised by ${featured.organiserName}`));
@@ -333,19 +337,50 @@
     }
     hero.appendChild(stats);
 
-    if (nextMatch) {
-      const fixture = makeEl("span", `htp-fixture${nextMatch.status === "live" ? " is-live" : ""}`);
-      fixture.appendChild(
-        makeEl("span", "htp-fixture-tag", nextMatch.status === "live" ? "LIVE" : "NEXT")
-      );
-      const nameA = nextMatch.sideA && nextMatch.sideA.name ? nextMatch.sideA.name : "TBD";
-      const nameB = nextMatch.sideB && nextMatch.sideB.name ? nextMatch.sideB.name : "TBD";
-      const parts = [`${nextMatch.label || "Match"}: ${nameA} vs ${nameB}`];
-      if (nextMatch.status === "scheduled" && nextMatch.scheduledFor) {
-        parts.push(nextMatch.scheduledFor);
+    // Full-width clear matchup preview list (who vs who)
+    let fixturesWrap = null;
+    if (shownMatches.length > 0) {
+      fixturesWrap = makeEl("span", "htp-fixtures");
+      for (const m of shownMatches) {
+        const isLiveMatch = m.status === "live";
+        const row = makeEl("span", `htp-fixture${isLiveMatch ? " is-live" : ""}`);
+
+        const meta = makeEl("span", "htp-fixture-meta");
+        const metaLeft = makeEl("span", "htp-fixture-meta-left");
+        metaLeft.appendChild(
+          makeEl("span", "htp-fixture-tag", isLiveMatch ? "LIVE" : "NEXT")
+        );
+        metaLeft.appendChild(makeEl("span", "htp-fixture-label", m.label || "Match"));
+        meta.appendChild(metaLeft);
+
+        if (isLiveMatch) {
+          meta.appendChild(makeEl("span", "htp-fixture-time is-live", "In progress"));
+        } else if (m.scheduledFor) {
+          meta.appendChild(makeEl("span", "htp-fixture-time", m.scheduledFor));
+        }
+
+        const matchup = makeEl("span", "htp-fixture-matchup");
+        const nameA = m.sideA && m.sideA.name ? m.sideA.name : "TBD";
+        const nameB = m.sideB && m.sideB.name ? m.sideB.name : "TBD";
+        matchup.append(
+          makeEl("span", "htp-team htp-team-a", nameA),
+          makeEl("span", "htp-vs", "VS"),
+          makeEl("span", "htp-team htp-team-b", nameB)
+        );
+
+        row.append(meta, matchup);
+        fixturesWrap.appendChild(row);
       }
-      fixture.appendChild(makeEl("span", "htp-fixture-text", parts.join(" · ")));
-      hero.appendChild(fixture);
+
+      if (hiddenMatchCount > 0) {
+        fixturesWrap.appendChild(
+          makeEl(
+            "span",
+            "htp-fixtures-more",
+            `+${hiddenMatchCount} more match${hiddenMatchCount === 1 ? "" : "es"} scheduled`
+          )
+        );
+      }
     }
 
     // Bottom CTA row
@@ -355,7 +390,11 @@
     arrowWrap.appendChild(createArrowSvg());
     cta.appendChild(arrowWrap);
 
-    content.append(top, hero, cta);
+    if (fixturesWrap) {
+      content.append(top, hero, fixturesWrap, cta);
+    } else {
+      content.append(top, hero, cta);
+    }
     posterBtn.append(bg, scrim, sheen, content);
 
     posterBtn.addEventListener("click", () => {
