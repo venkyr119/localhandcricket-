@@ -434,8 +434,8 @@ function setActivePage(page) {
   } else {
     lastLobbySignature = "";
     refreshLobby();
-    if (page === "challenge" && window.TournamentsUI) {
-      window.TournamentsUI.refresh();
+    if (window.TournamentsUI && (page === "home" || page === "challenge")) {
+      window.TournamentsUI.refresh({ silent: page === "home" });
     }
   }
 }
@@ -2042,6 +2042,9 @@ document.addEventListener("visibilitychange", () => {
     }
   } else {
     refreshLobby();
+    if (window.TournamentsUI && (currentPage === "home" || currentPage === "challenge")) {
+      window.TournamentsUI.refresh({ silent: currentPage === "home" });
+    }
     if (currentPage === "records") refreshRecords();
     if (currentPage === "players") refreshPlayersDirectory();
     if (currentPage === "profile" && !profilePanelStats.hidden) refreshMyStats();
@@ -2397,6 +2400,15 @@ if (window.TournamentsUI) {
     getCurrentUser: () => currentUser,
     setChallengeMode: (mode) => {
       if (window.TeamFightUI) window.TeamFightUI.setChallengeMode(mode);
+    },
+    openTournamentFixtures: (tournamentId) => {
+      if (window.TeamFightUI) window.TeamFightUI.setChallengeMode("tournament");
+      setActivePage("challenge");
+      const appScroll = pageChallenge && pageChallenge.closest(".app-scroll");
+      if (appScroll) appScroll.scrollTop = 0;
+      if (window.TournamentsUI && tournamentId) {
+        window.TournamentsUI.highlightTournament(tournamentId);
+      }
     },
     showTeamRoom,
     openRoomById: async (roomId, isTeam) => {

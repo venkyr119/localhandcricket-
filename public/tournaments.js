@@ -9,10 +9,13 @@
   const tournamentsCount = document.getElementById("tournaments-count");
   const tournamentsList = document.getElementById("tournaments-list");
   const emptyTournaments = document.getElementById("empty-tournaments");
+  const homeTournamentPosterSlot = document.getElementById("home-tournament-poster-slot");
 
   let host = null;
   let latestTournaments = [];
   let latestUsers = [];
+  let lastPosterSignature = "";
+  let latestFetchSeq = 0;
 
   function makeEl(tag, className, text) {
     const el = document.createElement(tag);
@@ -192,6 +195,238 @@
     return banner;
   }
 
+  function createArrowSvg() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.classList.add("htp-arrow-svg");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M5 12h14m-6-6 6 6-6 6");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2.4");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function selectFeaturedTournament(tournaments) {
+    const active = (Array.isArray(tournaments) ? tournaments : []).filter(
+      (t) => t && t.status !== "completed"
+    );
+    if (active.length === 0) return { featured: null, activeCount: 0 };
+
+    const withLive = active.find((t) =>
+      (Array.isArray(t.matches) ? t.matches : []).some((m) => m && m.status === "live")
+    );
+    if (withLive) return { featured: withLive, activeCount: active.length };
+
+    const withScheduled = active.find((t) =>
+      (Array.isArray(t.matches) ? t.matches : []).some((m) => m && m.status === "scheduled")
+    );
+    if (withScheduled) return { featured: withScheduled, activeCount: active.length };
+
+    return { featured: active[0], activeCount: active.length };
+  }
+
+  function renderHomePoster() {
+    if (!homeTournamentPosterSlot) return;
+    const { featured, activeCount } = selectFeaturedTournament(latestTournaments);
+    if (!featured) {
+      lastPosterSignature = "";
+      homeTournamentPosterSlot.hidden = true;
+      homeTournamentPosterSlot.textContent = "";
+      return;
+    }
+
+    const matches = Array.isArray(featured.matches) ? featured.matches : [];
+    const liveMatches = matches.filter((m) => m && m.status === "live");
+    const scheduledMatches = matches.filter((m) => m && m.status === "scheduled");
+    const completedMatches = matches.filter((m) => m && m.status === "completed");
+    const upcomingMatches = [...liveMatches, ...scheduledMatches];
+    const shownMatches = upcomingMatches.slice(0, 2);
+    const hiddenMatchCount = Math.max(0, upcomingMatches.length - shownMatches.length);
+
+    const signature = JSON.stringify({
+      activeCount,
+      id: featured.id,
+      name: featured.name,
+      format: featured.format,
+      organiserName: featured.organiserName,
+      live: liveMatches.length,
+      scheduled: scheduledMatches.length,
+      completed: completedMatches.length,
+      shown: shownMatches.map((m) => ({
+        id: m.id,
+        status: m.status,
+        label: m.label || "",
+        time: m.scheduledFor || "",
+        a: m.sideA && m.sideA.name ? m.sideA.name : "TBD",
+        b: m.sideB && m.sideB.name ? m.sideB.name : "TBD",
+      })),
+    });
+    if (signature === lastPosterSignature && homeTournamentPosterSlot.childElementCount > 0) {
+      homeTournamentPosterSlot.hidden = false;
+      return;
+    }
+    lastPosterSignature = signature;
+
+    const hasLive = liveMatches.length > 0;
+    const posterBtn = document.createElement("button");
+    posterBtn.type = "button";
+    posterBtn.id = "home-tournament-poster-btn";
+    posterBtn.className = `home-tournament-poster${hasLive ? " has-live" : ""}`;
+    posterBtn.setAttribute(
+      "aria-label",
+      `Open ${featured.name} scheduled matches in Challenges Tournaments`
+    );
+
+    const bg = makeEl("span", "htp-bg");
+    bg.setAttribute("aria-hidden", "true");
+    const scrim = makeEl("span", "htp-scrim");
+    scrim.setAttribute("aria-hidden", "true");
+    const sheen = makeEl("span", "htp-sheen");
+    sheen.setAttribute("aria-hidden", "true");
+
+    const content = makeEl("span", "htp-content");
+
+    // Top badges row
+    const top = makeEl("span", "htp-top");
+    const statusBadge = makeEl("span", `htp-status${hasLive ? " is-live" : ""}`);
+    if (hasLive) {
+      const liveDot = makeEl("span", "htp-live-dot");
+      liveDot.setAttribute("aria-hidden", "true");
+      statusBadge.append(liveDot, document.createTextNode("LIVE TOURNAMENT"));
+    } else {
+      const iconWrap = makeEl("span", "htp-trophy-inline");
+      iconWrap.appendChild(createTrophySvg());
+      statusBadge.append(iconWrap, document.createTextNode("ACTIVE TOURNAMENT"));
+    }
+
+    const topRight = makeEl("span", "htp-top-right");
+    topRight.appendChild(
+      makeEl("span", "htp-format", featured.format === "team" ? "TEAM FIGHT" : "1 VS 1")
+    );
+    if (activeCount > 1) {
+      topRight.appendChild(makeEl("span", "htp-more", `+${activeCount - 1} more`));
+    }
+    top.append(statusBadge, topRight);
+
+    // Hero title + stats (kept in left 62% so trophy stays unobstructed)
+    const hero = makeEl("span", "htp-hero");
+    if (featured.organiserName) {
+      hero.appendChild(makeEl("span", "htp-eyebrow", `Organised by ${featured.organiserName}`));
+    }
+    hero.appendChild(makeEl("span", "htp-title", featured.name));
+
+    const stats = makeEl("span", "htp-stats");
+    if (hasLive) {
+      stats.appendChild(makeEl("span", "htp-stat is-live", `${liveMatches.length} Live`));
+    }
+    if (scheduledMatches.length > 0) {
+      stats.appendChild(
+        makeEl("span", "htp-stat is-sched", `${scheduledMatches.length} Scheduled`)
+      );
+    } else if (!hasLive && completedMatches.length === 0) {
+      stats.appendChild(makeEl("span", "htp-stat is-sched", "Fixtures coming soon"));
+    }
+    if (completedMatches.length > 0) {
+      stats.appendChild(makeEl("span", "htp-stat", `${completedMatches.length} Done`));
+    }
+    hero.appendChild(stats);
+
+    // Full-width clear matchup preview list (who vs who)
+    let fixturesWrap = null;
+    if (shownMatches.length > 0) {
+      fixturesWrap = makeEl("span", "htp-fixtures");
+      for (const m of shownMatches) {
+        const isLiveMatch = m.status === "live";
+        const row = makeEl("span", `htp-fixture${isLiveMatch ? " is-live" : ""}`);
+
+        const meta = makeEl("span", "htp-fixture-meta");
+        const metaLeft = makeEl("span", "htp-fixture-meta-left");
+        metaLeft.appendChild(
+          makeEl("span", "htp-fixture-tag", isLiveMatch ? "LIVE" : "NEXT")
+        );
+        metaLeft.appendChild(makeEl("span", "htp-fixture-label", m.label || "Match"));
+        meta.appendChild(metaLeft);
+
+        if (isLiveMatch) {
+          meta.appendChild(makeEl("span", "htp-fixture-time is-live", "In progress"));
+        } else if (m.scheduledFor) {
+          meta.appendChild(makeEl("span", "htp-fixture-time", m.scheduledFor));
+        }
+
+        const matchup = makeEl("span", "htp-fixture-matchup");
+        const nameA = m.sideA && m.sideA.name ? m.sideA.name : "TBD";
+        const nameB = m.sideB && m.sideB.name ? m.sideB.name : "TBD";
+        matchup.append(
+          makeEl("span", "htp-team htp-team-a", nameA),
+          makeEl("span", "htp-vs", "VS"),
+          makeEl("span", "htp-team htp-team-b", nameB)
+        );
+
+        row.append(meta, matchup);
+        fixturesWrap.appendChild(row);
+      }
+
+      if (hiddenMatchCount > 0) {
+        fixturesWrap.appendChild(
+          makeEl(
+            "span",
+            "htp-fixtures-more",
+            `+${hiddenMatchCount} more match${hiddenMatchCount === 1 ? "" : "es"} scheduled`
+          )
+        );
+      }
+    }
+
+    // Bottom CTA row
+    const cta = makeEl("span", "htp-cta");
+    cta.appendChild(makeEl("span", "htp-cta-label", "View Scheduled Matches"));
+    const arrowWrap = makeEl("span", "htp-cta-arrow");
+    arrowWrap.appendChild(createArrowSvg());
+    cta.appendChild(arrowWrap);
+
+    if (fixturesWrap) {
+      content.append(top, hero, fixturesWrap, cta);
+    } else {
+      content.append(top, hero, cta);
+    }
+    posterBtn.append(bg, scrim, sheen, content);
+
+    posterBtn.addEventListener("click", () => {
+      if (host && typeof host.openTournamentFixtures === "function") {
+        host.openTournamentFixtures(featured.id);
+      } else if (host && typeof host.setChallengeMode === "function") {
+        host.setChallengeMode("tournament");
+        refresh();
+      }
+    });
+
+    homeTournamentPosterSlot.textContent = "";
+    homeTournamentPosterSlot.appendChild(posterBtn);
+    homeTournamentPosterSlot.hidden = false;
+  }
+
+  function highlightTournament(tournamentId) {
+    if (!tournamentId || !tournamentsList) return;
+    const cards = tournamentsList.querySelectorAll(".tournament-card");
+    for (const card of cards) {
+      if (card.dataset.tournamentId === tournamentId) {
+        card.classList.remove("is-highlighted");
+        // Restart highlight pulse if clicked again
+        void card.offsetWidth;
+        card.classList.add("is-highlighted");
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        window.setTimeout(() => card.classList.remove("is-highlighted"), 2000);
+        break;
+      }
+    }
+  }
+
   function render() {
     const currentUser = host.getCurrentUser();
     const isOrganiser = Boolean(currentUser && currentUser.role === "organiser");
@@ -204,6 +439,7 @@
 
     for (const t of latestTournaments) {
       const card = makeEl("div", `tournament-card${t.status === "completed" ? " is-completed" : ""}`);
+      card.dataset.tournamentId = t.id;
       const head = makeEl("div", "tournament-card-head");
       const titleWrap = makeEl("div");
       const h3 = makeEl("h3", "", t.name);
@@ -369,14 +605,19 @@
     }
   }
 
-  async function refresh() {
+  async function refresh(options = {}) {
+    const silent = Boolean(options && options.silent);
+    const reqId = ++latestFetchSeq;
     try {
       const res = await host.apiRequest("/api/tournaments");
+      if (reqId !== latestFetchSeq) return;
       latestTournaments = Array.isArray(res.tournaments) ? res.tournaments : [];
       latestUsers = Array.isArray(res.users) ? res.users : [];
+      renderHomePoster();
       render();
     } catch (err) {
-      host.showLobbyError(err.message);
+      if (reqId !== latestFetchSeq) return;
+      if (!silent) host.showLobbyError(err.message);
     }
   }
 
@@ -412,5 +653,12 @@
     });
   }
 
-  window.TournamentsUI = { init, refresh, render, panel: challengePanelTournament };
+  window.TournamentsUI = {
+    init,
+    refresh,
+    render,
+    renderHomePoster,
+    highlightTournament,
+    panel: challengePanelTournament,
+  };
 })();
