@@ -3669,14 +3669,9 @@ function createServer(options = {}) {
       const pathname = requestUrl.pathname;
 
       if (pathname === "/health" && (req.method === "GET" || req.method === "HEAD")) {
-        const rooms = readRooms();
-        const activeRooms = rooms.filter((r) => r.status === "active").length;
         return sendJson(res, 200, {
           status: "ok",
-          storage: db.isEnabled() ? "postgres" : "json",
-          activeRooms,
-          onlineUsers: activePresence.size,
-          sseClients: sseClients.size,
+          timestamp: new Date().toISOString(),
         });
       }
 

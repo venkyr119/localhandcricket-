@@ -250,7 +250,11 @@
               body: JSON.stringify({ toUserId: user.id }),
             });
             host.setBanner(teamAlert, res.message || `Invited ${user.name}.`, "success");
-            if (res.room) renderTeamRoom(res.room);
+            if (res && res.queued) {
+        host.setBanner(teamAlert, "Action queued while server wakes up — syncing automatically.", "info");
+      } else if (res.room) {
+        renderTeamRoom(res.room);
+      }
           } catch (err) {
             host.setBanner(teamAlert, err.message, "error");
             btn.disabled = false;
@@ -310,7 +314,11 @@
           body: payload ? JSON.stringify(payload) : undefined,
         }
       );
-      if (res.room) renderTeamRoom(res.room);
+      if (res && res.queued) {
+        host.setBanner(teamAlert, "Action queued while server wakes up — syncing automatically.", "info");
+      } else if (res.room) {
+        renderTeamRoom(res.room);
+      }
     } catch (err) {
       host.setBanner(teamAlert, err.message, "error");
       refreshTeamRoom();
@@ -969,7 +977,11 @@
             `/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}/admin/cancel`,
             { method: "POST", body: JSON.stringify({ reason }) }
           );
-          if (res.room) renderTeamRoom(res.room);
+          if (res && res.queued) {
+        host.setBanner(teamAlert, "Action queued while server wakes up — syncing automatically.", "info");
+      } else if (res.room) {
+        renderTeamRoom(res.room);
+      }
         },
       });
     });
@@ -990,7 +1002,11 @@
             `/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}/admin/decide`,
             { method: "POST", body: JSON.stringify({ winnerTeamId, reason }) }
           );
-          if (res.room) renderTeamRoom(res.room);
+          if (res && res.queued) {
+        host.setBanner(teamAlert, "Action queued while server wakes up — syncing automatically.", "info");
+      } else if (res.room) {
+        renderTeamRoom(res.room);
+      }
         },
       });
     });

@@ -681,6 +681,9 @@ function showTeamRoom(room) {
 }
 
 async function apiRequest(url, options = {}) {
+  if (window.AppResilience) {
+    return window.AppResilience.request(url, options);
+  }
   const targetUrl = /^https?:\/\//i.test(url) ? url : `${API_BASE_URL}${url}`;
   const response = await fetch(targetUrl, {
     credentials: API_BASE_URL ? "include" : "same-origin",
@@ -1212,16 +1215,28 @@ function renderPlayersDirectory() {
 
 async function refreshPlayersDirectory() {
   if (!currentUser || currentRoomId || currentTeamRoomId) return;
+  if (window.AppResilience && latestDirectoryPlayers.length === 0) {
+    const cached = window.AppResilience.cacheGet("players");
+    if (Array.isArray(cached) && cached.length > 0) {
+      latestDirectoryPlayers = cached;
+      renderPlayersDirectory();
+    }
+  }
   try {
     const data = await apiRequest("/api/players");
     latestDirectoryPlayers = Array.isArray(data.players) ? data.players : [];
+    if (window.AppResilience) {
+      window.AppResilience.cacheSet("players", latestDirectoryPlayers);
+    }
     renderPlayersDirectory();
   } catch (err) {
     if (err.status === 401) {
       showAuth();
       return;
     }
-    setBanner(lobbyAlert, err.message, "error");
+    if (latestDirectoryPlayers.length === 0) {
+      setBanner(lobbyAlert, err.message, "error");
+    }
   }
 }
 
@@ -1442,7 +1457,9 @@ async function sendGameAction(action, payload = null) {
         body: payload ? JSON.stringify(payload) : undefined,
       }
     );
-    if (res.room) {
+    if (res && res.queued) {
+      setBanner(roomAlert, "Action queued while server wakes up — syncing automatically.", "info");
+    } else if (res.room) {
       renderRoom(res.room);
     }
   } catch (err) {
@@ -1908,8 +1925,27 @@ function renderRoom(room) {
 
 async function refreshLobby() {
   if (!currentUser || currentRoomId || currentTeamRoomId) return;
+  if (window.AppResilience && !lastLobbySignature) {
+    const cachedLobby = window.AppResilience.cacheGet("lobby");
+    if (cachedLobby && typeof cachedLobby === "object") {
+      renderLobby({
+        ...cachedLobby,
+        incomingChallenges: cachedLobby.incomingChallenges || [],
+        outgoingChallenges: cachedLobby.outgoingChallenges || [],
+        teamInvites: cachedLobby.teamInvites || [],
+      });
+    }
+  }
   try {
     const data = await apiRequest("/api/lobby");
+    if (window.AppResilience) {
+      window.AppResilience.cacheSet("lobby", {
+        activeUsers: data.activeUsers || [],
+        liveMatches: data.liveMatches || [],
+        openTeamRooms: data.openTeamRooms || [],
+        liveTeamMatches: data.liveTeamMatches || [],
+      });
+    }
     // Auto-redirect directly into the live 1v1 or Team Fight room if this user is a participant
     if (data.activeRoom) {
       showRoom(data.activeRoom);
@@ -1925,7 +1961,9 @@ async function refreshLobby() {
       showAuth();
       return;
     }
-    setBanner(lobbyAlert, err.message, "error");
+    if (!lastLobbySignature) {
+      setBanner(lobbyAlert, err.message, "error");
+    }
   }
 }
 
@@ -2203,6 +2241,7 @@ loginForm.addEventListener("submit", async (event) => {
       body: JSON.stringify({ email, password }),
     });
     loginForm.reset();
+    if (window.AppResilience && data.user) window.AppResilience.cacheSet("me", data.user);
     showHub(data.user, "home");
   } catch (err) {
     setBanner(alertBox, err.message);
@@ -2250,6 +2289,7 @@ signupForm.addEventListener("submit", async (event) => {
       }),
     });
     signupForm.reset();
+    if (window.AppResilience && data.user) window.AppResilience.cacheSet("me", data.user);
     showHub(data.user, "home");
   } catch (err) {
     setBanner(alertBox, err.message);
@@ -2264,6 +2304,7 @@ logoutBtn.addEventListener("click", async () => {
   try {
     await apiRequest("/api/logout", { method: "POST" });
   } finally {
+    if (window.AppResilience) window.AppResilience.clearUserCache();
     logoutBtn.disabled = false;
     switchTab("login");
     showAuth();
@@ -2291,12 +2332,44 @@ leaveRoomBtn.addEventListener("click", async () => {
 });
 
 async function bootstrap() {
+  if (window.AppResilience) {
+    window.AppResilience.init({
+      apiBaseUrl: API_BASE_URL,
+      onQueueItemSuccess: (url, data) => {
+        if (!data || !data.room) return;
+        if (url.includes("/api/team-rooms/") && currentTeamRoomId === data.room.id && window.TeamFightUI) {
+          window.TeamFightUI.renderTeamRoom(data.room);
+        } else if (url.includes("/api/rooms/") && currentRoomId === data.room.id) {
+          renderRoom(data.room);
+        }
+      },
+    });
+  }
+
+  // Render cached user + last-known lobby immediately so page never looks blank during cold start
+  const cachedUser = window.AppResilience ? window.AppResilience.cacheGet("me") : null;
+  if (cachedUser && cachedUser.id) {
+    showHub(cachedUser, "home");
+  }
+
   try {
     const data = await apiRequest("/api/me");
-    showHub(data.user, "home");
+    if (window.AppResilience && data.user) {
+      window.AppResilience.cacheSet("me", data.user);
+    }
+    if (!currentRoomId && !currentTeamRoomId) {
+      showHub(data.user, currentPage || "home");
+    } else {
+      updateUserChrome(data.user);
+    }
     refreshGlobalSettings();
-  } catch {
-    showAuth();
+  } catch (err) {
+    if (err && err.status === 401) {
+      if (window.AppResilience) window.AppResilience.clearUserCache();
+      showAuth();
+    } else if (!cachedUser) {
+      showAuth();
+    }
   }
 }
 

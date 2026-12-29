@@ -288,17 +288,42 @@
 
   async function refreshHistory() {
     if (!host) return;
+    const cacheKey = `history:${currentHistoryFilter}`;
+    if (window.AppResilience) {
+      const cached = window.AppResilience.cacheGet(cacheKey);
+      if (Array.isArray(cached) && latestHistoryMatches.length === 0) {
+        latestHistoryMatches = cached;
+        renderHistory();
+      }
+    }
     try {
       const data = await host.apiRequest(`/api/history?type=${encodeURIComponent(currentHistoryFilter)}`);
       latestHistoryMatches = Array.isArray(data.matches) ? data.matches : [];
+      if (window.AppResilience) {
+        window.AppResilience.cacheSet(cacheKey, latestHistoryMatches);
+      }
       renderHistory();
     } catch (err) {
-      if (host.showLobbyError) host.showLobbyError(err.message);
+      if (host.showLobbyError && latestHistoryMatches.length === 0) host.showLobbyError(err.message);
     }
   }
 
   async function refresh() {
     if (!host) return;
+    const lbKey = `leaderboards:${currentFormat}`;
+    if (window.AppResilience) {
+      const cachedLb = window.AppResilience.cacheGet(lbKey);
+      if (cachedLb && typeof cachedLb === "object") {
+        latestData = {
+          players: Array.isArray(cachedLb.players) ? cachedLb.players : [],
+          matches: Array.isArray(cachedLb.matches) ? cachedLb.matches : [],
+          captainStats: Array.isArray(cachedLb.captainStats) ? cachedLb.captainStats : [],
+          thresholds: cachedLb.thresholds || latestData.thresholds,
+        };
+        renderLeaderboard();
+        renderCaptainStats();
+      }
+    }
     try {
       const [data] = await Promise.all([
         host.apiRequest(`/api/leaderboards?format=${encodeURIComponent(currentFormat)}`),
@@ -310,10 +335,13 @@
         captainStats: Array.isArray(data.captainStats) ? data.captainStats : [],
         thresholds: data.thresholds || latestData.thresholds,
       };
+      if (window.AppResilience) {
+        window.AppResilience.cacheSet(lbKey, latestData);
+      }
       renderLeaderboard();
       renderCaptainStats();
     } catch (err) {
-      if (host.showLobbyError) host.showLobbyError(err.message);
+      if (host.showLobbyError && latestData.players.length === 0) host.showLobbyError(err.message);
     }
   }
 
