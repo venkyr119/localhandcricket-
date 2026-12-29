@@ -191,8 +191,9 @@ const finishHistory = document.getElementById("finish-history");
 const rematchBtn = document.getElementById("rematch-btn");
 
 const BASE_TITLE = document.title;
-const FALLBACK_LOBBY_POLL_MS = 5000;
-const FALLBACK_ROOM_POLL_MS = 2500;
+const FALLBACK_LOBBY_POLL_MS = 3000;
+const LIVE_ROOM_POLL_MS = 750;
+const LIVE_FETCH_TIMEOUT_MS = 4500;
 const TIMER_TICK_MS = 100;
 
 const API_BASE_URL = (
@@ -210,6 +211,7 @@ let currentRoomSeq = -1;
 let lastMissedTransitionSyncAt = 0;
 let isSpectating = false;
 let serverClockOffset = 0;
+let lastRttClockSyncAt = 0;
 let pollTimer = null;
 let countdownTimer = null;
 let eventSource = null;
@@ -481,6 +483,20 @@ function getServerNow() {
   return Date.now() + serverClockOffset;
 }
 
+function syncServerClock(serverNow, rttMs = null) {
+  if (typeof serverNow !== "number") return;
+  if (typeof rttMs === "number" && Number.isFinite(rttMs)) {
+    if (rttMs < 2000) {
+      serverClockOffset = serverNow + Math.round(rttMs / 2) - Date.now();
+      lastRttClockSyncAt = Date.now();
+    }
+    return;
+  }
+  if (Date.now() - lastRttClockSyncAt > 5000) {
+    serverClockOffset = serverNow - Date.now();
+  }
+}
+
 function formatPhaseLabel(match) {
   if (match.phase === "toss_wait_flip") return "Coin toss — waiting for flip";
   if (match.phase === "toss_wait_call") return "Coin toss — calling Heads/Tails";
@@ -501,7 +517,7 @@ function closeEventStream() {
 function connectEventStream(roomId = null, teamRoomId = null) {
   closeEventStream();
   if (!currentUser || typeof window.EventSource !== "function") {
-    startPolling(roomId || teamRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
+    startPolling(roomId || teamRoomId ? LIVE_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
     return;
   }
 
@@ -581,7 +597,7 @@ function connectEventStream(roomId = null, teamRoomId = null) {
 
   es.addEventListener("error", () => {
     if (!pollTimer && currentUser) {
-      startPolling(currentRoomId || currentTeamRoomId ? FALLBACK_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
+      startPolling(currentRoomId || currentTeamRoomId ? LIVE_ROOM_POLL_MS : FALLBACK_LOBBY_POLL_MS);
     }
   });
 }
@@ -595,6 +611,7 @@ function showAuth() {
   currentTeamRoomId = null;
   currentRoom = null;
   isSpectating = false;
+  lastRttClockSyncAt = 0;
   lastLobbySignature = "";
   lastRoomUiSignature = "";
   outgoingChallengesById.clear();
@@ -634,6 +651,7 @@ function showHub(user, page = currentPage || "home") {
   updateUserChrome(currentUser);
 
   setActivePage(page);
+  stopPolling();
   connectEventStream(null, null);
   if (window.GlobalChatUI) window.GlobalChatUI.show();
 }
@@ -658,7 +676,9 @@ function showRoom(room) {
   clearBanner(roomAlert);
 
   renderRoom(room);
-  connectEventStream(room.id, null);
+  // Pure fast HTTP polling inside live 1v1 matches (immune to Render/mobile SSE buffering)
+  closeEventStream();
+  startPolling(LIVE_ROOM_POLL_MS);
   startCountdown();
   if (window.GlobalChatUI) window.GlobalChatUI.show();
 }
@@ -680,7 +700,9 @@ function showTeamRoom(room) {
   if (window.TeamFightUI) {
     window.TeamFightUI.show(room);
   }
-  connectEventStream(null, room.id);
+  // Pure fast HTTP polling inside live Team Fight rooms (immune to Render/mobile SSE buffering)
+  closeEventStream();
+  startPolling(LIVE_ROOM_POLL_MS);
   startCountdown();
   if (window.GlobalChatUI) window.GlobalChatUI.show();
 }
@@ -708,6 +730,42 @@ async function apiRequest(url, options = {}) {
     throw err;
   }
   return data;
+}
+
+// Direct low-latency HTTP helper for live 1v1 & Team Fight rooms.
+// Bypasses cold-start resilience wrapper (no 12s timeouts, no wakeup banner, no IndexedDB queue).
+async function liveRoomFetch(url, options = {}) {
+  const targetUrl = /^https?:\/\//i.test(url) ? url : `${API_BASE_URL}${url}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), LIVE_FETCH_TIMEOUT_MS);
+  const reqStart = Date.now();
+  try {
+    const response = await fetch(targetUrl, {
+      credentials: API_BASE_URL ? "include" : "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true",
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+    const rtt = Date.now() - reqStart;
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data && data.room && typeof data.room.serverNow === "number") {
+      syncServerClock(data.room.serverNow, rtt);
+    }
+    if (!response.ok) {
+      const err = new Error(data.error || "Something went wrong. Please try again.");
+      err.status = response.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 function createButton(label, className, onClick, disabled = false) {
@@ -1458,20 +1516,20 @@ async function sendGameAction(action, payload = null) {
   else actionInFlight = true;
   clearBanner(roomAlert);
   try {
-    const res = await apiRequest(
+    const res = await liveRoomFetch(
       `/api/rooms/${encodeURIComponent(currentRoomId)}/game/${action}`,
       {
         method: "POST",
         body: payload ? JSON.stringify(payload) : undefined,
       }
     );
-    if (res && res.queued) {
-      setBanner(roomAlert, "Action queued while server wakes up — syncing automatically.", "info");
-    } else if (res.room) {
+    if (res && res.room) {
       renderRoom(res.room);
     }
   } catch (err) {
-    setBanner(roomAlert, err.message, "error");
+    if (err.status && err.status >= 400 && err.status < 500) {
+      setBanner(roomAlert, err.message, "error");
+    }
     if (err.data && err.data.room) {
       renderRoom(err.data.room);
     } else {
@@ -1543,22 +1601,8 @@ function updateTimerVisual() {
     return;
   }
 
-  // Pre-start synchronization buffer: both players see the 1–6 pad together before countdown ticks
-  if (game.selectionSyncAt && now < game.selectionSyncAt) {
-    timerLabel.textContent = "Syncing players… get ready!";
-    timerLabel.classList.remove("is-locked");
-    timerValue.textContent = `${(durationMs / 1000).toFixed(1)}s`;
-    timerBar.style.width = "100%";
-    timerBar.className = "timer-bar";
-    const alreadyPicked = Boolean(game.myPick);
-    digitButtons.forEach((btn) => {
-      btn.disabled = isSpectating || alreadyPicked || currentRoom.status !== "active";
-    });
-    return;
-  }
-
   const remainingMs = Math.max(0, (game.roundEndsAt || 0) - now);
-  const deadline = game.selectionDeadlineAt || game.roundPickDeadlineAt || 0;
+  const deadline = game.roundPickDeadlineAt || 0;
   const pickLocked = now >= deadline || remainingMs <= lockRemainingMs;
   const pct = Math.min(100, Math.max(0, (remainingMs / durationMs) * 100));
 
@@ -1619,9 +1663,7 @@ function renderRoom(room) {
 
   currentRoom = room;
   isSpectating = Boolean(room.isSpectator);
-  if (typeof room.serverNow === "number") {
-    serverClockOffset = room.serverNow - Date.now();
-  }
+  syncServerClock(room.serverNow);
 
   const players = Array.isArray(room.players) ? room.players : [];
   const leftPlayer = isSpectating
@@ -2013,8 +2055,8 @@ async function refreshMyStats() {
 async function refreshRoom() {
   if (!currentUser || !currentRoomId) return;
   try {
-    const data = await apiRequest(`/api/rooms/${encodeURIComponent(currentRoomId)}`);
-    renderRoom(data.room);
+    const data = await liveRoomFetch(`/api/rooms/${encodeURIComponent(currentRoomId)}`);
+    if (data && data.room) renderRoom(data.room);
   } catch (err) {
     if (err.status === 401) {
       showAuth();
@@ -2022,9 +2064,8 @@ async function refreshRoom() {
     }
     if (err.status === 404 || err.status === 403) {
       showHub(null, "home");
-      return;
     }
-    setBanner(roomAlert, err.message, "error");
+    // Silently ignore transient network/timeout errors; next 750ms poll recovers automatically
   }
 }
 
@@ -2054,14 +2095,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden || !currentUser) return;
   if (currentRoomId) {
     refreshRoom();
-    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
-      connectEventStream(currentRoomId, null);
-    }
+    if (!pollTimer) startPolling(LIVE_ROOM_POLL_MS);
   } else if (currentTeamRoomId && window.TeamFightUI) {
     window.TeamFightUI.refreshTeamRoom();
-    if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
-      connectEventStream(null, currentTeamRoomId);
-    }
+    if (!pollTimer) startPolling(LIVE_ROOM_POLL_MS);
   } else {
     refreshLobby();
     if (window.TournamentsUI && (currentPage === "home" || currentPage === "challenge")) {
@@ -2401,12 +2438,13 @@ async function bootstrap() {
 if (window.TeamFightUI) {
   window.TeamFightUI.init({
     apiRequest,
+    liveRoomFetch,
     setBanner,
     clearBanner,
     getCurrentUser: () => currentUser,
     getServerNow,
     syncClock: (serverNow) => {
-      if (typeof serverNow === "number") serverClockOffset = serverNow - Date.now();
+      syncServerClock(serverNow);
     },
     showTeamRoom,
     returnToHub: (page) => showHub(null, page || "home"),

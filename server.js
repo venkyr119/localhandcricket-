@@ -485,8 +485,9 @@ function bumpRoomSeq(room) {
 }
 
 function broadcastTeamRoomUpdate(room, now = Date.now()) {
-  if (!room || sseClients.size === 0) return;
+  if (!room) return;
   bumpRoomSeq(room);
+  if (sseClients.size === 0) return;
   const avatarMap = getUsersAvatarMap();
   const timing = getGameTiming();
   for (const client of sseClients.values()) {
@@ -520,8 +521,9 @@ function scheduleLobbyBroadcast() {
 }
 
 function broadcastRoomUpdate(room, now = Date.now()) {
-  if (!room || sseClients.size === 0) return;
+  if (!room) return;
   bumpRoomSeq(room);
+  if (sseClients.size === 0) return;
   for (const client of sseClients.values()) {
     if (client.roomId === room.id) {
       writeSseEvent(client, "room", { room: sanitizeRoomForUser(room, client.userId, now) });
@@ -1358,6 +1360,8 @@ function advanceGameState(room, now = Date.now()) {
     changed = true;
   }
 
+  // Always keep `seq` moving forward whenever state advances, even with zero SSE room clients
+  if (changed) bumpRoomSeq(room);
   return changed;
 }
 

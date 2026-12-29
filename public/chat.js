@@ -15,6 +15,7 @@
   let loaded = false;
   let unreadCount = 0;
   let messages = [];
+  let chatPollTimer = null;
   const seenIds = new Set();
 
   function formatTime(iso) {
@@ -138,6 +139,11 @@
     } else {
       renderAll();
     }
+    if (!chatPollTimer) {
+      chatPollTimer = setInterval(() => {
+        if (isOpen) loadMessages();
+      }, 4000);
+    }
     setTimeout(() => {
       if (input && !input.disabled) input.focus();
     }, 50);
@@ -148,6 +154,10 @@
     isOpen = false;
     panel.hidden = true;
     fab.classList.remove("is-open");
+    if (chatPollTimer) {
+      clearInterval(chatPollTimer);
+      chatPollTimer = null;
+    }
     updateBadge();
   }
 

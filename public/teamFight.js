@@ -308,20 +308,19 @@
     actionInFlight = true;
     host.clearBanner(teamAlert);
     try {
-      const res = await host.apiRequest(
+      const fetcher = host.liveRoomFetch || host.apiRequest;
+      const res = await fetcher(
         `/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}/game/${action}`,
         {
           method: "POST",
           body: payload ? JSON.stringify(payload) : undefined,
         }
       );
-      if (res && res.queued) {
-        host.setBanner(teamAlert, "Action queued while server wakes up — syncing automatically.", "info");
-      } else if (res.room) {
-        renderTeamRoom(res.room);
-      }
+      if (res && res.room) renderTeamRoom(res.room);
     } catch (err) {
-      host.setBanner(teamAlert, err.message, "error");
+      if (err.status && err.status >= 400 && err.status < 500) {
+        host.setBanner(teamAlert, err.message, "error");
+      }
       refreshTeamRoom();
     } finally {
       actionInFlight = false;
@@ -357,21 +356,8 @@
       return;
     }
 
-    if (game.selectionSyncAt && now < game.selectionSyncAt) {
-      teamTimerLabel.textContent = "Syncing players… get ready!";
-      teamTimerLabel.classList.remove("is-locked");
-      teamTimerValue.textContent = `${(durationMs / 1000).toFixed(1)}s`;
-      teamTimerBar.style.width = "100%";
-      teamTimerBar.className = "timer-bar";
-      const canPick = (game.isActiveBatter || game.isActiveBowler) && !game.myPick;
-      teamDigitButtons.forEach((b) => {
-        b.disabled = !canPick;
-      });
-      return;
-    }
-
     const rem = Math.max(0, (game.roundEndsAt || 0) - now);
-    const deadline = game.selectionDeadlineAt || game.roundPickDeadlineAt || 0;
+    const deadline = game.roundPickDeadlineAt || 0;
     const locked = now >= deadline || rem <= lockRemainingMs;
     teamTimerValue.textContent = `${(rem / 1000).toFixed(1)}s`;
     teamTimerBar.style.width = `${Math.min(100, (rem / durationMs) * 100)}%`;
@@ -830,14 +816,13 @@
   async function refreshTeamRoom() {
     if (!currentTeamRoom) return;
     try {
-      const res = await host.apiRequest(`/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}`);
-      renderTeamRoom(res.room);
+      const fetcher = host.liveRoomFetch || host.apiRequest;
+      const res = await fetcher(`/api/team-rooms/${encodeURIComponent(currentTeamRoom.id)}`);
+      if (res && res.room) renderTeamRoom(res.room);
     } catch (err) {
       if (err.status === 404) {
         closeToHub();
-        return;
       }
-      host.setBanner(teamAlert, err.message, "error");
     }
   }
 
