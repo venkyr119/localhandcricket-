@@ -206,6 +206,8 @@ let currentPage = "home"; // home | challenge | records | mystats
 let currentRoomId = null;
 let currentTeamRoomId = null;
 let currentRoom = null;
+let currentRoomSeq = -1;
+let lastMissedTransitionSyncAt = 0;
 let isSpectating = false;
 let serverClockOffset = 0;
 let pollTimer = null;
@@ -216,6 +218,7 @@ let lastLobbySignature = "";
 let lastRoomUiSignature = "";
 let outgoingChallengesById = new Map();
 let actionInFlight = false;
+let pickInFlight = false;
 
 function setBanner(el, message, type = "error") {
   el.textContent = message;
@@ -637,6 +640,8 @@ function showHub(user, page = currentPage || "home") {
 
 function showRoom(room) {
   currentRoomId = room.id;
+  currentRoomSeq = -1;
+  lastMissedTransitionSyncAt = 0;
   currentTeamRoomId = null;
   isSpectating = Boolean(room.isSpectator);
   lastLobbySignature = "";
@@ -1446,8 +1451,11 @@ function renderMyStats(data) {
 }
 
 async function sendGameAction(action, payload = null) {
-  if (!currentRoomId || isSpectating || actionInFlight) return;
-  actionInFlight = true;
+  if (!currentRoomId || isSpectating) return;
+  const isPick = action === "pick";
+  if (isPick ? pickInFlight : actionInFlight) return;
+  if (isPick) pickInFlight = true;
+  else actionInFlight = true;
   clearBanner(roomAlert);
   try {
     const res = await apiRequest(
@@ -1470,7 +1478,8 @@ async function sendGameAction(action, payload = null) {
       refreshRoom();
     }
   } finally {
-    actionInFlight = false;
+    if (isPick) pickInFlight = false;
+    else actionInFlight = false;
   }
 }
 
@@ -1526,6 +1535,11 @@ function updateTimerVisual() {
     digitButtons.forEach((btn) => {
       btn.disabled = true;
     });
+    const wallNow = Date.now();
+    if (game.revealEndsAt && now > game.revealEndsAt + 650 && wallNow - lastMissedTransitionSyncAt > 1500) {
+      lastMissedTransitionSyncAt = wallNow;
+      refreshRoom();
+    }
     return;
   }
 
@@ -1571,9 +1585,38 @@ function updateTimerVisual() {
   digitButtons.forEach((btn) => {
     btn.disabled = isSpectating || pickLocked || alreadyPicked || currentRoom.status !== "active";
   });
+
+  // Silent missed-transition safety sync: if a single SSE packet dropped right at reveal/deadline, pull immediately
+  const wallNow = Date.now();
+  const pastReveal = game.roundPhase === "reveal" && game.revealEndsAt && now > game.revealEndsAt + 650;
+  const pastPickDeadline =
+    game.roundPhase === "picking" &&
+    game.roundPickDeadlineAt &&
+    now > game.roundPickDeadlineAt + 650;
+  if ((pastReveal || pastPickDeadline) && wallNow - lastMissedTransitionSyncAt > 1500) {
+    lastMissedTransitionSyncAt = wallNow;
+    refreshRoom();
+  }
 }
 
 function renderRoom(room) {
+  if (!room) return;
+  // Drop stale out-of-order HTTP responses so UI never reverts from picking back to reveal
+  const incomingSeq = Number(room.seq);
+  if (
+    currentRoom &&
+    currentRoom.id === room.id &&
+    room.status === currentRoom.status &&
+    Number.isFinite(incomingSeq) &&
+    currentRoomSeq >= 0 &&
+    incomingSeq < currentRoomSeq
+  ) {
+    return;
+  }
+  if (Number.isFinite(incomingSeq)) {
+    currentRoomSeq = incomingSeq;
+  }
+
   currentRoom = room;
   isSpectating = Boolean(room.isSpectator);
   if (typeof room.serverNow === "number") {
@@ -1843,27 +1886,6 @@ function renderRoom(room) {
 
     renderBallHistory(historyStrip, game.ballHistory);
     updateTimerVisual();
-
-    // Send lightweight ball-ready ack so server starts the shared countdown the moment both players receive the 1–6 pad
-    if (!isSpectating && game.roundPhase === "picking" && isActive) {
-      const roundKey = `${room.id}:${game.round}`;
-      const readyIds = Array.isArray(game.ballReadyIds) ? game.ballReadyIds : [];
-      if (
-        lastAckedSoloRoundKey !== roundKey &&
-        !readyIds.includes(currentUser.id) &&
-        game.selectionSyncAt &&
-        getServerNow() < game.selectionSyncAt
-      ) {
-        lastAckedSoloRoundKey = roundKey;
-        apiRequest(`/api/rooms/${encodeURIComponent(room.id)}/game/ball-ready`, {
-          method: "POST",
-        })
-          .then((res) => {
-            if (res && res.room) renderRoom(res.room);
-          })
-          .catch(() => {});
-      }
-    }
     return;
   }
 

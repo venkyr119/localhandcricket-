@@ -872,6 +872,8 @@ function sanitizeTeamRoom(room, userId, now, timing, avatarMap = null) {
 
     safeGame = {
       ...game,
+      ballLog: undefined,
+      ballHistory: Array.isArray(game.ballHistory) ? game.ballHistory.slice(-12) : [],
       myPick,
       activePickStatuses,
       activeBatterAvatarUrl,
@@ -931,6 +933,7 @@ function sanitizeTeamRoom(room, userId, now, timing, avatarMap = null) {
 
   return {
     id: room.id,
+    seq: Number(room.seq) || 0,
     kind: "team",
     creatorId: room.creatorId,
     creatorName: room.creatorName,
@@ -955,6 +958,7 @@ function summarizeTeamRoomForLobby(room) {
   const g = room.game;
   return {
     id: room.id,
+    seq: Number(room.seq) || 0,
     kind: "team",
     creatorId: room.creatorId,
     creatorName: room.creatorName,

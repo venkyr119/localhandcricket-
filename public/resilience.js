@@ -331,11 +331,20 @@
     }
   }
 
+  const LIVE_GAME_RE = /^\/api\/(?:rooms|team-rooms)\/[^/]+(?:\/game\/[a-z-]+)?(?:\?.*)?$/i;
+
+  function isLiveGameplayRequest(url) {
+    const pathname = url.replace(/^https?:\/\/[^/]+/i, "");
+    return LIVE_GAME_RE.test(pathname);
+  }
+
   async function request(url, options = {}) {
     const method = (options.method || "GET").toUpperCase();
     const targetUrl = /^https?:\/\//i.test(url) ? url : `${apiBaseUrl}${url}`;
-    const canRetryGet = method === "GET" && !options.noRetry;
+    const isLive = isLiveGameplayRequest(url);
+    const canRetryGet = method === "GET" && !options.noRetry && !isLive;
     const canQueuePost = isQueueableRequest(url, method) && !options.noQueue;
+    const timeoutMs = isLive ? 5000 : REQUEST_TIMEOUT_MS;
 
     let markedSlow = false;
     const slowTimer = setTimeout(() => {
@@ -346,11 +355,11 @@
 
     try {
       let lastErr = null;
-      const maxAttempts = canRetryGet ? GET_RETRY_DELAYS_MS.length + 1 : 1;
+      const maxAttempts = canRetryGet ? GET_RETRY_DELAYS_MS.length + 1 : isLive ? 2 : 1;
 
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
-          const data = await singleFetch(targetUrl, options);
+          const data = await singleFetch(targetUrl, options, timeoutMs);
           // Backend is awake — flush any pending offline scoring actions in background
           if (queueCount > 0 && !isFlushing) {
             flushQueue().catch(() => {});
@@ -363,6 +372,11 @@
           lastErr = err;
           if (!isNetworkOrWakeError(err)) {
             throw err;
+          }
+          // Fast 250ms retry for live gameplay requests so player picks land immediately
+          if (isLive && attempt < maxAttempts - 1) {
+            await sleep(250);
+            continue;
           }
           if (canRetryGet && attempt < GET_RETRY_DELAYS_MS.length) {
             if (!markedSlow) {

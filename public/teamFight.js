@@ -123,10 +123,11 @@
 
   let host = null;
   let currentTeamRoom = null;
+  let currentTeamRoomSeq = -1;
+  let lastTeamSyncAt = 0;
   let latestActiveUsers = [];
   let actionInFlight = false;
   let lastTeamSignature = "";
-  let lastAckedTeamRoundKey = "";
 
   function setChallengeMode(mode) {
     const is1v1 = mode === "1v1";
@@ -348,6 +349,11 @@
       teamDigitButtons.forEach((b) => {
         b.disabled = true;
       });
+      const wallNow = Date.now();
+      if (game.revealEndsAt && now > game.revealEndsAt + 650 && wallNow - lastTeamSyncAt > 1500) {
+        lastTeamSyncAt = wallNow;
+        refreshTeamRoom();
+      }
       return;
     }
 
@@ -391,9 +397,30 @@
     teamDigitButtons.forEach((b) => {
       b.disabled = !canPick;
     });
+
+    const wallNow = Date.now();
+    if (game.roundPickDeadlineAt && now > game.roundPickDeadlineAt + 650 && wallNow - lastTeamSyncAt > 1500) {
+      lastTeamSyncAt = wallNow;
+      refreshTeamRoom();
+    }
   }
 
   function renderTeamRoom(room) {
+    if (!room) return;
+    const incomingSeq = Number(room.seq);
+    if (
+      currentTeamRoom &&
+      currentTeamRoom.id === room.id &&
+      room.status === currentTeamRoom.status &&
+      Number.isFinite(incomingSeq) &&
+      currentTeamRoomSeq >= 0 &&
+      incomingSeq < currentTeamRoomSeq
+    ) {
+      return;
+    }
+    if (Number.isFinite(incomingSeq)) {
+      currentTeamRoomSeq = incomingSeq;
+    }
     currentTeamRoom = room;
     host.syncClock(room.serverNow);
     const currentUser = host.getCurrentUser();
@@ -748,28 +775,6 @@
 
       renderBallHistory(teamHistoryStrip, g.ballHistory);
       updateTeamTimer();
-
-      if ((g.isActiveBatter || g.isActiveBowler) && g.roundPhase === "picking" && room.status === "playing") {
-        const roundKey = `${room.id}:${g.round}`;
-        const readyIds = Array.isArray(g.ballReadyIds) ? g.ballReadyIds : [];
-        if (
-          currentUser &&
-          lastAckedTeamRoundKey !== roundKey &&
-          !readyIds.includes(currentUser.id) &&
-          g.selectionSyncAt &&
-          host.getServerNow() < g.selectionSyncAt
-        ) {
-          lastAckedTeamRoundKey = roundKey;
-          host
-            .apiRequest(`/api/team-rooms/${encodeURIComponent(room.id)}/game/ball-ready`, {
-              method: "POST",
-            })
-            .then((res) => {
-              if (res && res.room) renderTeamRoom(res.room);
-            })
-            .catch(() => {});
-        }
-      }
       return;
     }
 
@@ -885,6 +890,8 @@
 
   function show(room) {
     currentTeamRoom = room;
+    currentTeamRoomSeq = -1;
+    lastTeamSyncAt = 0;
     lastTeamSignature = "";
     host.clearBanner(teamAlert);
     teamRoomView.hidden = false;

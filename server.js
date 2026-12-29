@@ -113,7 +113,7 @@ function getGameTiming() {
 // In-memory store tuning for 100+ users & 50+ concurrent live battle rooms
 const FLUSH_DEBOUNCE_MS = 300;
 const PRUNE_INTERVAL_MS = 30 * 1000;
-const GAME_TICK_MS = 500;
+const GAME_TICK_MS = 250; // Crisp 250ms tick with lightweight (~1.5KB) avatar-URL payloads
 const SSE_HEARTBEAT_MS = 10 * 1000;
 const MAX_CLOSED_ROOMS = 50;
 const CLOSED_ROOM_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -453,19 +453,40 @@ function getUsersByIdMap() {
   return cachedUsersById;
 }
 
+function getAvatarRef(user) {
+  if (!user || !user.avatarUrl || typeof user.avatarUrl !== "string") return null;
+  // Short deterministic cache-buster so updated photos refresh immediately across all devices
+  let hash = 0;
+  const s = user.avatarUrl;
+  const step = Math.max(1, Math.floor(s.length / 64));
+  for (let i = 0; i < s.length; i += step) {
+    hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+  }
+  const tag = `${s.length.toString(36)}_${(hash >>> 0).toString(36)}`;
+  return `/api/avatar/${encodeURIComponent(user.id)}?v=${tag}`;
+}
+
 function getUsersAvatarMap() {
   if (!cachedAvatarMap) {
     const map = new Map();
     for (const u of readUsers()) {
-      if (u.avatarUrl) map.set(u.id, u.avatarUrl);
+      const ref = getAvatarRef(u);
+      if (ref) map.set(u.id, ref);
     }
     cachedAvatarMap = map;
   }
   return cachedAvatarMap;
 }
 
+function bumpRoomSeq(room) {
+  if (!room) return 0;
+  room.seq = (Number(room.seq) || 0) + 1;
+  return room.seq;
+}
+
 function broadcastTeamRoomUpdate(room, now = Date.now()) {
   if (!room || sseClients.size === 0) return;
+  bumpRoomSeq(room);
   const avatarMap = getUsersAvatarMap();
   const timing = getGameTiming();
   for (const client of sseClients.values()) {
@@ -500,6 +521,7 @@ function scheduleLobbyBroadcast() {
 
 function broadcastRoomUpdate(room, now = Date.now()) {
   if (!room || sseClients.size === 0) return;
+  bumpRoomSeq(room);
   for (const client of sseClients.values()) {
     if (client.roomId === room.id) {
       writeSseEvent(client, "room", { room: sanitizeRoomForUser(room, client.userId, now) });
@@ -1343,14 +1365,11 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
   const game = room.game;
   const isParticipant = room.players.some((p) => p.id === userId);
   const opponent = room.players.find((p) => p.id !== userId) || null;
-  const usersById = getUsersByIdMap();
-  const playersWithAvatars = room.players.map((p) => {
-    const u = usersById.get(p.id);
-    return {
-      ...p,
-      avatarUrl: u && u.avatarUrl ? u.avatarUrl : null,
-    };
-  });
+  const avatarMap = getUsersAvatarMap();
+  const playersWithAvatars = room.players.map((p) => ({
+    ...p,
+    avatarUrl: avatarMap.get(p.id) || null,
+  }));
   let safeGame = null;
 
   if (game) {
@@ -1370,6 +1389,8 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
     const timing = getGameTiming();
     safeGame = {
       ...game,
+      ballLog: undefined,
+      ballHistory: Array.isArray(game.ballHistory) ? game.ballHistory.slice(-12) : [],
       myPick,
       opponentPicked,
       pickStatuses,
@@ -1396,6 +1417,7 @@ function sanitizeRoomForUser(room, userId, now = Date.now()) {
 
   return {
     id: room.id,
+    seq: Number(room.seq) || 0,
     players: playersWithAvatars,
     status: room.status,
     isSpectator: !isParticipant,
@@ -1459,16 +1481,17 @@ function cancelPendingChallengesForUser(userId) {
 function enrichChallenge(challenge, usersById) {
   const fromUser = usersById.get(challenge.fromUserId);
   const toUser = usersById.get(challenge.toUserId);
+  const avatarMap = getUsersAvatarMap();
   return {
     id: challenge.id,
     fromUserId: challenge.fromUserId,
     fromUserName: fromUser ? fromUser.name : "Unknown",
     fromUserEmail: fromUser ? fromUser.email : "",
-    fromUserAvatarUrl: fromUser ? fromUser.avatarUrl || null : null,
+    fromUserAvatarUrl: fromUser ? avatarMap.get(fromUser.id) || null : null,
     toUserId: challenge.toUserId,
     toUserName: toUser ? toUser.name : "Unknown",
     toUserEmail: toUser ? toUser.email : "",
-    toUserAvatarUrl: toUser ? toUser.avatarUrl || null : null,
+    toUserAvatarUrl: toUser ? avatarMap.get(toUser.id) || null : null,
     status: challenge.status,
     roomId: challenge.roomId || null,
     createdAt: challenge.createdAt,
@@ -1559,7 +1582,7 @@ function sanitizeUser(user) {
     name: user.name,
     email: user.email,
     role: user.role === "organiser" ? "organiser" : "player",
-    avatarUrl: user.avatarUrl || null,
+    avatarUrl: getAvatarRef(user),
     createdAt: user.createdAt,
   };
 }
@@ -1852,6 +1875,40 @@ async function handleApiRequest(req, res, pathname) {
     );
   }
 
+  // Cached binary avatar endpoint — eliminates sending large base64 strings inside every SSE/JSON update
+  const avatarMatch = pathname.match(/^\/api\/avatar\/([^/]+)$/);
+  if ((req.method === "GET" || req.method === "HEAD") && avatarMatch) {
+    const userId = decodeURIComponent(avatarMatch[1]);
+    const user = getUsersByIdMap().get(userId);
+    if (!user || !user.avatarUrl || typeof user.avatarUrl !== "string") {
+      res.writeHead(404, { "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+    const commaIdx = user.avatarUrl.indexOf(",");
+    const header = commaIdx > -1 ? user.avatarUrl.slice(0, commaIdx) : "";
+    const mimeMatch = header.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64$/i);
+    if (!mimeMatch || commaIdx === -1) {
+      res.writeHead(404, { "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+    const contentType = mimeMatch[1].toLowerCase() === "image/jpg" ? "image/jpeg" : mimeMatch[1].toLowerCase();
+    const buf = Buffer.from(user.avatarUrl.slice(commaIdx + 1), "base64");
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": buf.length,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=604800, immutable",
+    });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    res.end(buf);
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/api/me") {
     const auth = getAuthenticatedUser(req);
     if (!auth) {
@@ -1938,6 +1995,9 @@ async function handleApiRequest(req, res, pathname) {
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
+    if (res.socket && typeof res.socket.setNoDelay === "function") {
+      res.socket.setNoDelay(true);
+    }
     if (typeof res.flushHeaders === "function") res.flushHeaders();
 
     const clientId = nextSseClientId++;
@@ -2011,6 +2071,7 @@ async function handleApiRequest(req, res, pathname) {
       if (tr.status === "playing" && tf.advanceTeamGameState(tr, now, timing)) {
         teamRoomsChanged = true;
         if (tr.status === "finished") recordFinishedTeamMatch(tr);
+        broadcastTeamRoomUpdate(tr, now);
       }
       if (tr.status === "open" || tr.status === "playing") {
         for (const p of tf.getAllRoomPlayers(tr)) {
@@ -2022,13 +2083,14 @@ async function handleApiRequest(req, res, pathname) {
       saveTeamRooms(teamRooms);
     }
 
+    const avatarMap = getUsersAvatarMap();
     const activeUsers = users
       .filter((u) => u.id !== currentUser.id && isUserActive(u.id, now))
       .map((u) => ({
         id: u.id,
         name: u.name,
         email: u.email,
-        avatarUrl: u.avatarUrl || null,
+        avatarUrl: avatarMap.get(u.id) || null,
         inRoom: activePlayerIds.has(u.id),
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -2046,6 +2108,7 @@ async function handleApiRequest(req, res, pathname) {
     for (const room of rooms) {
       if (room.status === "active" && advanceGameState(room, now)) {
         roomsChanged = true;
+        broadcastRoomUpdate(room, now);
       }
     }
     if (roomsChanged) {
@@ -2059,16 +2122,13 @@ async function handleApiRequest(req, res, pathname) {
         const g = r.game || {};
         return {
           id: r.id,
-          players: r.players.map((p) => {
-            const u = usersById.get(p.id);
-            return {
-              id: p.id,
-              name: p.name,
-              avatarUrl: u && u.avatarUrl ? u.avatarUrl : null,
-              score: Number((g.scores && g.scores[p.id]) || 0),
-              isBatting: g.phase === "playing" && g.batterId === p.id,
-            };
-          }),
+          players: r.players.map((p) => ({
+            id: p.id,
+            name: p.name,
+            avatarUrl: avatarMap.get(p.id) || null,
+            score: Number((g.scores && g.scores[p.id]) || 0),
+            isBatting: g.phase === "playing" && g.batterId === p.id,
+          })),
           phase: g.phase || "toss_wait_flip",
           innings: g.innings || 1,
           round: g.round || 0,
@@ -2180,13 +2240,14 @@ async function handleApiRequest(req, res, pathname) {
       }
     }
 
+    const avatarMap = getUsersAvatarMap();
     const players = users
       .map((u) => ({
         id: u.id,
         name: u.name,
         email: u.email,
         role: u.role === "organiser" ? "organiser" : "player",
-        avatarUrl: u.avatarUrl || null,
+        avatarUrl: avatarMap.get(u.id) || null,
         isOnline: isUserActive(u.id, now),
         inRoom: activePlayerIds.has(u.id),
         createdAt: u.createdAt,
@@ -2294,7 +2355,7 @@ async function handleApiRequest(req, res, pathname) {
       userId: currentUser.id,
       userName: currentUser.name,
       userRole: currentUser.role === "organiser" ? "organiser" : "player",
-      userAvatarUrl: currentUser.avatarUrl || null,
+      userAvatarUrl: getUsersAvatarMap().get(currentUser.id) || null,
       text,
       sentAt: new Date().toISOString(),
     };
@@ -2406,11 +2467,12 @@ async function handleApiRequest(req, res, pathname) {
     const tournaments = [...readTournaments()].sort(
       (a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)
     );
+    const avatarMap = getUsersAvatarMap();
     const allUsers = readUsers().map((u) => ({
       id: u.id,
       name: u.name,
       role: u.role === "organiser" ? "organiser" : "player",
-      avatarUrl: u.avatarUrl || null,
+      avatarUrl: avatarMap.get(u.id) || null,
     }));
     return sendJson(res, 200, { tournaments, users: allUsers });
   }
@@ -2945,9 +3007,11 @@ async function handleApiRequest(req, res, pathname) {
     const now = Date.now();
     if (!room.game) {
       room.game = createInitialGame(room.players);
-      saveRooms(rooms);
+      saveRooms(rooms, false);
+      broadcastRoomUpdate(room, now);
     } else if (advanceGameState(room, now)) {
-      saveRooms(rooms);
+      saveRooms(rooms, false);
+      broadcastRoomUpdate(room, now);
     }
     return sendJson(res, 200, { room: sanitizeRoomForUser(room, currentUser.id, now) });
   }
@@ -3303,7 +3367,8 @@ async function handleApiRequest(req, res, pathname) {
     const timing = getGameTiming();
     if (tf.advanceTeamGameState(room, now, timing)) {
       if (room.status === "finished") recordFinishedTeamMatch(room);
-      saveTeamRooms(teamRooms);
+      saveTeamRooms(teamRooms, room.status === "finished");
+      broadcastTeamRoomUpdate(room, now);
     }
     return sendJson(res, 200, {
       room: tf.sanitizeTeamRoom(room, currentUser.id, now, timing, getUsersAvatarMap()),
